@@ -6,6 +6,13 @@ dist/
 web-build/
 .expo/
 
+# Keep the review screenshots and omit intermediate browser test captures.
+/screenshots/mistake-book/*.png
+!/screenshots/mistake-book/05-quick-capture.png
+!/screenshots/mistake-book/10-inbox.png
+!/screenshots/mistake-book/12-mobile-dark.png
+!/screenshots/mistake-book/12-mobile-light.png
+
 # Environment files
 .env
 .env.local
@@ -78,3 +85,9 @@ lerna-debug.log*
 .metro-health-check*
 
 prompts/
+
+docs/*
+
+tests/*
+
+screenshots/*

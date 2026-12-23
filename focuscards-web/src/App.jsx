@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { lazy, Suspense, useState, useEffect, useCallback, useRef } from 'react';
 import Toolbar from './components/Toolbar/Toolbar.jsx';
 import EditorPane from './components/Editor/EditorPane.jsx';
 import PreviewPane from './components/Preview/PreviewPane.jsx';
@@ -12,6 +12,17 @@ import { splitCodeExample } from './utils/codeExample.js';
 import { AI_PROVIDERS, initialAISettings } from './lib/aiAssistant.js';
 import { useAIAnswer } from './hooks/useAIAnswer.js';
 import './index.css';
+
+const mistakeBookEnabled = import.meta.env.VITE_MISTAKE_BOOK_ENABLED === 'true';
+const MistakeBook = lazy(() => import('./components/MistakeBook/MistakeBook.jsx')
+  .catch(() => ({ default: MistakeBookUnavailable })));
+
+function MistakeBookUnavailable({ onBack }) {
+  return <main className="p-6 text-sm">
+    <p role="alert">Mistake Book couldn’t load. Save any card drafts, then reload the page to retry.</p>
+    <button className="mt-4 underline" onClick={onBack}>← Back to cards</button>
+  </main>;
+}
 
 function App({ user }) {
   const {
@@ -31,6 +42,8 @@ function App({ user }) {
   const [selectedDeckId, setSelectedDeckId] = useState(null);
   const [selectedDeckName, setSelectedDeckName] = useState('');
   const [saving, setSaving] = useState(false);
+  const [inMistakeBook, setInMistakeBook] = useState(false);
+  const restoreMistakeFocus = useRef(false);
   const [reviewing, setReviewing] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [profileUsername, setProfileUsername] = useState(user.user_metadata?.username || '');
@@ -55,7 +68,7 @@ function App({ user }) {
   const [aiSettings, setAISettings] = useState(initialAISettings);
   const applyAIAnswer = useCallback((answer) => { setBack(answer); setDirty(true); }, []);
   const ai = useAIAnswer({ front, back, deckId: selectedDeckId, cardId: editingCardId,
-    active: !profileOpen && !browsing && !reviewing && !saving,
+    active: !inMistakeBook && !profileOpen && !browsing && !reviewing && !saving,
     settings: aiSettings, onAnswer: applyAIAnswer });
   const { cancel: cancelAI, busy: aiBusy } = ai;
   const handleGenerateAI = () => {
@@ -64,6 +77,18 @@ function App({ user }) {
     void ai.generate();
   };
   const openProfile = () => { cancelAI(); setProfileOpen(true); };
+  const openMistakeBook = () => {
+    if (saving) return;
+    cancelAI();
+    restoreMistakeFocus.current = true;
+    setInMistakeBook(true);
+  };
+  const mistakeButtonRef = useCallback(button => {
+    if (button && restoreMistakeFocus.current) {
+      restoreMistakeFocus.current = false;
+      button.focus();
+    }
+  }, []);
 
   // ── Fetch decks on mount ─────────────────────────────────────────
   useEffect(() => {
@@ -284,7 +309,7 @@ function App({ user }) {
   // ── Keyboard listener: Cmd+Enter / Ctrl+Enter ───────────────────
   useEffect(() => {
     function onKeyDown(e) {
-      if (reviewing || profileOpen || browsing) return;
+      if (inMistakeBook || reviewing || profileOpen || browsing) return;
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
         e.preventDefault();
         handleSaveCard();
@@ -292,7 +317,7 @@ function App({ user }) {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleSaveCard, reviewing, profileOpen, browsing]);
+  }, [handleSaveCard, inMistakeBook, reviewing, profileOpen, browsing]);
 
   // ── New Card button handler ──────────────────────────────────────
   const handleNewCard = useCallback(() => {
@@ -311,6 +336,12 @@ function App({ user }) {
   }, [selectedDeckId, dirty, aiBusy, saving]);
 
   // ── Render ───────────────────────────────────────────────────────
+  if (inMistakeBook) return (
+    <Suspense fallback={<p className="p-6 text-sm" role="status">Loading Mistake Book…</p>}>
+      <MistakeBook userId={user.id} onBack={() => setInMistakeBook(false)} />
+    </Suspense>
+  );
+
   if (reviewing) return <ReviewPane deckId={selectedDeckId} onCompleted={refreshStreak}
     closeLabel={profileOpen ? '返回用户信息' : 'Back to editor'}
     onClose={() => { setReviewing(false); void refreshStreak(); }} />;
@@ -333,9 +364,12 @@ function App({ user }) {
         onDeleteDeck={handleDeleteDeck}
         onNewCard={handleNewCard}
         onBrowseCards={handleBrowseCards}
+        onOpenMistakeBook={mistakeBookEnabled ? openMistakeBook : undefined}
+        mistakeButtonRef={mistakeButtonRef}
         onReview={() => { if (!saving && selectedDeckId) { cancelAI(); setReviewing(true); } }}
         browsing={browsing}
-        saving={saving || aiBusy}
+        saving={saving}
+        aiBusy={aiBusy}
       />
 
       {/* ── Feedback bar ─────────────────────────────────────────── */}

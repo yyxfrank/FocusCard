@@ -42,6 +42,22 @@ npm run dev
 
 Opens at `http://localhost:5174`.
 
+#### Mistake Book preview (Slice 1.2)
+
+The web toolbar entry is off by default. After verifying the [Slice 1.1 migrations](supabase/README.md#mistake-book-database-foundation-slice-11), set `VITE_MISTAKE_BOOK_ENABLED=true` in `focuscards-web/.env.local` and restart Vite or rebuild. Open **Mistake Book** from the editor or card browser. No deck is required.
+
+Type or paste text, then click **Save to Inbox** or press **Ctrl+Enter** (**⌘+Enter** on Mac). If the save is unconfirmed, retry the unchanged text in the same workspace to reuse its record ID. Drafts stay in memory. Reloading opens Flashcards. Reopen Mistake Book to see saved records.
+
+Run `npm test` at the repository root for database and regression checks. The separate browser check uses Playwright, a temporary PGlite database with the project migrations, simulated Supabase sessions and a local REST adapter. It writes screenshots to `screenshots/mistake-book/`. With root and web dependencies installed, run these commands from the root.
+
+```sh
+npm install --no-save playwright
+npx playwright install chromium
+node --test tests/browser/mistake-inbox.mjs
+```
+
+To use an installed Edge or Chrome instead of downloading Chromium, set `BROWSER_CHANNEL` to `msedge` or `chrome` and skip the browser installation step.
+
 ### Mobile
 
 ```bash
@@ -62,9 +78,12 @@ src/
 ├── components/
 │   ├── CardManager/CardManager.jsx            # Browse, edit, delete cards
 │   ├── Editor/EditorPane.jsx                  # CodeMirror editor (front/back fields)
+│   ├── MistakeBook/                           # Quick capture and Inbox
 │   ├── Preview/PreviewPane.jsx                # Live Markdown/LaTeX preview
 │   └── Toolbar/Toolbar.jsx                    # Top navigation bar
+├── hooks/useMistakeBook.js                    # Capture and Inbox request state
 ├── hooks/useSupabase.js                       # Supabase CRUD operations
+├── lib/mistakeBook/records.js                 # Record commands and Inbox queries
 ├── lib/supabase.js                            # Supabase client config
 ├── utils/srsEngine.js                         # SM-2 spaced repetition engine
 └── utils/srsEngine.test.js                    # SRS engine unit tests

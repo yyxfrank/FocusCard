@@ -1,5 +1,46 @@
 # Database rollout
 
+## Mistake Book database foundation (Slice 1.1)
+
+After the four existing migrations through `202610130001_account_overview.sql`,
+apply [the tables and policies](migrations/202612230001_mistake_book_foundation.sql)
+followed by [the record commands](migrations/202612230002_mistake_book_record_commands.sql).
+Use PostgreSQL 14 or later. The migration role needs permission to create a
+restricted non-login role and transfer function ownership. Keep `mb_private`
+outside the exposed API schemas. The writer needs execution of `auth.uid()`
+but does not need access to the Auth schema. The SQL-standard function body
+binds that reference during migration. Verify a signed-in capture after rollout
+with the project's actual role grants.
+
+All five tables use owner RLS with `auth.uid()`. Authenticated users can insert
+names into `mb_subjects` and `mb_years`, and names with an owned parent ID into
+`mb_topics` and `mb_courses`. Names are unique within each owner and parent
+after trimming and case folding. A record's topic requires its matching subject.
+Course selection is independent. Regular lists of `mb_records` should filter
+on `published_at is not null and archived_at is null`.
+
+| Authenticated RPC | Write boundary |
+| --- | --- |
+| `mb_create_record` | Supply a stable UUID, original text and optional note. Reusing the ID with the original input returns the current row. Changed input conflicts. |
+| `mb_edit_record` | Replace note, observation time, question, original reasoning and source. The first nonblank reasoning moves the record from `inbox` to `analysing`. |
+| `mb_classify_record` | Replace kind, capture reason, course, subject, topic and tags. Tags are trimmed, lowercased and deduplicated. Classification preserves workflow. |
+| `mb_set_record_archived` | Set or clear the archive timestamp using a boolean. Evidence and workflow are preserved. |
+
+Edits take the ID and expected integer revision. Send all fields in the
+corresponding group, using null to clear optional values and an empty array
+to clear tags. On a revision conflict, reload and compare before retrying.
+`capture_note_digest` identifies the initial note for retries. `revision_xid`
+keeps multiple record writes in one transaction on the same revision.
+Both are server-maintained.
+
+`captured_text` is nullable for unpublished rows. This slice can publish
+only nonblank text and preserves it verbatim. Completion requires confirmed
+occurrences in Slice 3, so no current command can set `complete`.
+
+Run `node --test tests/mistake-database.test.mjs` at the repository root for
+the PGlite checks. Before deploying, verify schema exposure, grants and
+concurrent edits with independent sessions in Supabase staging.
+
 ## Web AI assistant (bring your own API key)
 
 Deploy the new authenticated Edge Function from the linked project root:

@@ -35,10 +35,14 @@ export default function Toolbar({
   onDeleteDeck,
   onNewCard,
   onBrowseCards,
+  onOpenMistakeBook,
+  mistakeButtonRef,
   onReview,
   browsing,
-  saving,
+  saving: cardSaving,
+  aiBusy,
 }) {
+  const saving = cardSaving || aiBusy;
   const [deckDropdownOpen, setDeckDropdownOpen] = useState(false);
   const [newDeckName, setNewDeckName] = useState('');
   const dropdownRef = useRef(null);
@@ -188,7 +192,16 @@ export default function Toolbar({
       </div>
 
       {/* ── Center: Actions ───────────────────────────────────────── */}
-      <div className="flex items-center gap-1">
+      <div className="flex flex-wrap items-center gap-1">
+        {onOpenMistakeBook && (
+          <button ref={mistakeButtonRef} onClick={onOpenMistakeBook} disabled={cardSaving}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-40">
+            <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.7" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M5 19V5a2 2 0 0 1 2-2h12v14H7a2 2 0 0 0 0 4h12v-4M9 7h6m-6 4h4" />
+            </svg>
+            Mistake Book
+          </button>
+        )}
         <button onClick={onReview} disabled={!selectedDeckId || saving}
           className="px-3 py-1.5 text-sm rounded-md bg-green-600 text-white disabled:opacity-40">Review</button>
         {selectedDeckId && (
