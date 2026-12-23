@@ -23,7 +23,15 @@ function AuthContent({ children }) {
     supabase.auth.getSession().then(({ data, error }) => {
       if (active) { setSession(data.session); setReady(true); if (error) setMessage(error.message); }
     });
-    const { data } = supabase.auth.onAuthStateChange((_event, value) => {
+    const { data } = supabase.auth.onAuthStateChange((event, value) => {
+      // The gate stays mounted across accounts. Never restore the last login form.
+      if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') {
+        setPassword('');
+        setUsername('');
+        setEmail('');
+        setRegistering(false);
+        setMessage('');
+      }
       setSession(value); setReady(true);
     });
     return () => { active = false; data.subscription.unsubscribe(); };
@@ -42,12 +50,11 @@ function AuthContent({ children }) {
   }
   if (!ready) return <div className={`${theme === 'dark' ? 'dark' : ''} auth-loading`}><span className="brand-mark">F</span><p>INITIALIZING WORKSPACE…</p></div>;
   if (session) return <div key={session.user.id} className={`${theme === 'dark' ? 'dark' : ''} app-shell flex flex-col h-screen`}>
-    <div className="account-bar flex justify-between px-4 py-2 text-sm">
+    {children(session.user, <div className="account-bar">
       <span className="account-identity"><span className="status-dot" />{session.user.email}</span>
       <div className="account-actions"><ThemeSwitch /><button onClick={async () => { const { error } = await supabase.auth.signOut(); if (error) setMessage(error.message); }}>Sign out</button></div>
-    </div>
+    </div>)}
     {message && <p role="alert">{message}</p>}
-    <div className="flex-1 min-h-0 overflow-hidden">{children(session.user)}</div>
   </div>;
   return <div className={`${theme === 'dark' ? 'dark' : ''} auth-page`}>
     <header className="auth-nav"><a href="/" className="brand"><span className="brand-mark">F</span>FocusCards<span className="brand-tag">/ MEMORY SYSTEM</span></a><div className="account-actions"><span className="auth-nav-note">BUILD KNOWLEDGE. KEEP IT.</span><ThemeSwitch /></div></header>

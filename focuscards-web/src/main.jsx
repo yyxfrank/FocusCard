@@ -6,6 +6,6 @@ import AuthGate from './components/AuthGate.jsx'
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
-    <AuthGate>{(user) => <App user={user} />}</AuthGate>
+    <AuthGate>{(user, accountBar) => <App user={user} accountBar={accountBar} />}</AuthGate>
   </StrictMode>,
 )

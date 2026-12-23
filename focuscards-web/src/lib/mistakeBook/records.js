@@ -17,6 +17,16 @@ export function createMistakeRecordsApi(client, userId) {
   }
 
   return {
+    async dashboardCounts(signal) {
+      const query = client.rpc('mb_dashboard_counts').abortSignal(withTimeout(signal));
+      const { data } = await run(query, signal);
+      if (!Number.isSafeInteger(data?.total) || !Number.isSafeInteger(data?.inbox)
+        || data.inbox < 0 || data.inbox > data.total) {
+        throw new Error('Invalid dashboard counts');
+      }
+      return data;
+    },
+
     async capture({ id, text }, signal) {
       const query = client.rpc('mb_create_record', { p_id: id, p_captured_text: text })
         .select(fields).abortSignal(withTimeout(signal)).single();

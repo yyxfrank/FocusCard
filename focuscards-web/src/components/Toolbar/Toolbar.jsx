@@ -1,8 +1,7 @@
 /**
  * FocusCards Web — Toolbar
  *
- * Top navigation bar with branding, deck selector (dropdown with
- * list / create / delete), "New Card" button, and streak counter.
+ * Deck selector and new card action.
  *
  * @module components/Toolbar/Toolbar
  */
@@ -11,7 +10,6 @@ import { useState, useRef, useEffect } from 'react';
 
 /**
  * @param {object}   props
- * @param {number}   [props.streak]           — Current streak count.
  * @param {Array}    [props.decks]            — List of deck objects { id, name, ... }.
  * @param {string}   [props.selectedDeckId]   — Currently selected deck id.
  * @param {string}   [props.selectedDeck]     — Currently selected deck name.
@@ -19,14 +17,9 @@ import { useState, useRef, useEffect } from 'react';
  * @param {function} [props.onCreateDeck]     — Called with (name) to create a new deck.
  * @param {function} [props.onDeleteDeck]     — Called with (id) to delete a deck.
  * @param {function} [props.onNewCard]        — Click handler for New Card button.
- * @param {function} [props.onBrowseCards]    — Click handler for Browse Cards button.
- * @param {boolean}  [props.browsing]         — True while card list is displayed.
  * @param {boolean}  [props.saving]           — True while a card save is in-flight.
  */
 export default function Toolbar({
-  username = '用户',
-  onOpenProfile,
-  streak,
   decks = [],
   selectedDeckId,
   selectedDeck,
@@ -34,11 +27,6 @@ export default function Toolbar({
   onCreateDeck,
   onDeleteDeck,
   onNewCard,
-  onBrowseCards,
-  onOpenMistakeBook,
-  mistakeButtonRef,
-  onReview,
-  browsing,
   saving: cardSaving,
   aiBusy,
 }) {
@@ -76,16 +64,7 @@ export default function Toolbar({
 
   return (
     <header className="workspace-toolbar flex items-center justify-between px-4 py-2 border-b border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-900 select-none">
-      {/* ── Left: Branding + Deck selector ────────────────────────── */}
-      <div className="flex items-center gap-3">
-        <button className="workspace-avatar" onClick={onOpenProfile} disabled={saving}
-          aria-label="打开用户信息" title="用户信息">
-          {Array.from(username)[0]?.toUpperCase() || 'U'}
-        </button>
-        <h1 className="text-lg font-bold tracking-tight text-gray-900 dark:text-white">
-          <span className="workspace-logo" aria-hidden="true">F</span> FocusCards
-        </h1>
-
+      <div className="flex items-center gap-3 min-w-0">
         {/* Deck selector button + dropdown */}
         <div className="relative" ref={dropdownRef}>
           <button
@@ -193,43 +172,6 @@ export default function Toolbar({
 
       {/* ── Center: Actions ───────────────────────────────────────── */}
       <div className="flex flex-wrap items-center gap-1">
-        {onOpenMistakeBook && (
-          <button ref={mistakeButtonRef} onClick={onOpenMistakeBook} disabled={cardSaving}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-md text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 disabled:opacity-40">
-            <svg aria-hidden="true" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.7" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M5 19V5a2 2 0 0 1 2-2h12v14H7a2 2 0 0 0 0 4h12v-4M9 7h6m-6 4h4" />
-            </svg>
-            Mistake Book
-          </button>
-        )}
-        <button onClick={onReview} disabled={!selectedDeckId || saving}
-          className="px-3 py-1.5 text-sm rounded-md bg-green-600 text-white disabled:opacity-40">Review</button>
-        {selectedDeckId && (
-          <button
-            onClick={onBrowseCards}
-            disabled={saving}
-            className={`flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-md transition-colors cursor-pointer ${
-              browsing
-                ? 'text-blue-700 bg-blue-100 dark:text-blue-300 dark:bg-blue-900/30'
-                : 'text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'
-            }`}
-          >
-            <svg
-              className="w-4 h-4"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M3.75 12h16.5m-16.5 3.75h16.5M3.75 19.5h16.5M5.625 4.5h12.75a1.875 1.875 0 010 3.75H5.625a1.875 1.875 0 010-3.75z"
-              />
-            </svg>
-            Cards
-          </button>
-        )}
         <button
           onClick={onNewCard}
           disabled={!selectedDeckId || saving}
@@ -253,14 +195,6 @@ export default function Toolbar({
           </svg>
           New Card
         </button>
-      </div>
-
-      {/* ── Right: Streak counter ─────────────────────────────────── */}
-      <div className="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-300">
-        <span className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-orange-50 dark:bg-orange-900/20 text-orange-700 dark:text-orange-300 font-medium">
-          <span>🔥</span>
-          <span>{streak !== undefined ? streak : '—'}</span>
-        </span>
       </div>
     </header>
   );

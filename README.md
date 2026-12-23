@@ -42,18 +42,26 @@ npm run dev
 
 Opens at `http://localhost:5174`.
 
-#### Mistake Book preview (Slice 1.2)
+#### Learning dashboard and Mistake Book preview (Slice 1.3)
 
-The web toolbar entry is off by default. After verifying the [Slice 1.1 migrations](supabase/README.md#mistake-book-database-foundation-slice-11), set `VITE_MISTAKE_BOOK_ENABLED=true` in `focuscards-web/.env.local` and restart Vite or rebuild. Open **Mistake Book** from the editor or card browser. No deck is required.
+The preview is off by default. Apply the [Mistake Book migrations](supabase/README.md#mistake-book-database-foundation-slice-11) through `202612230003_mistake_book_dashboard.sql` in a test environment. Set `VITE_MISTAKE_BOOK_ENABLED=true` in `focuscards-web/.env.local` and restart Vite or rebuild. Disabling the preview restores the Flashcards landing page.
 
-Type or paste text, then click **Save to Inbox** or press **Ctrl+Enter** (**⌘+Enter** on Mac). If the save is unconfirmed, retry the unchanged text in the same workspace to reuse its record ID. Drafts stay in memory. Reloading opens Flashcards. Reopen Mistake Book to see saved records.
+Sign in or reload to open **Home**. **错误记录** opens Quick Capture and Inbox without a deck. **闪卡创建** opens the editor and resumes a new-card draft. **错题复习** is reserved for a future release. **闪卡复习** lets you choose a deck and start the existing review flow without changing the editor draft.
 
-Run `npm test` at the repository root for database and regression checks. The separate browser check uses Playwright, a temporary PGlite database with the project migrations, simulated Supabase sessions and a local REST adapter. It writes screenshots to `screenshots/mistake-book/`. With root and web dependencies installed, run these commands from the root.
+**Profile** shows account information above three panels. **AI API** contains the provider, model and API key settings. **Mistake Profile** counts all published records including archived entries, and the unarchived Inbox awaiting analysis. Counts refresh on entry, window focus and manual refresh. **Flashcard Profile** shows deck and card totals, due counts, check-ins and deck actions.
+
+Click **FocusCards** (the **F** on small screens) at the top left to return home. Open the adjacent workspace name to switch between **Home**, **Mistake Book**, **Flashcards** and **Profile**. The Flashcards breadcrumb lets you switch between **Editor**, **Cards** and **Review**. Select a deck first to browse or review. Switching workspaces preserves the card draft and list view. With the preview disabled, the logo opens the card editor.
+
+Direct links such as `/?view=mistake-book`, `/?view=cards` and `/?view=profile` open the requested view after sign-in. The app removes the one-time `view` parameter once authenticated. Other values open the default workspace.
+
+In Quick Capture, type or paste text, then click **Save to Inbox** or press **Ctrl+Enter** (**⌘+Enter** on Mac). If the save is unconfirmed, retry the unchanged text in the same workspace to reuse its record ID. Drafts stay in memory. Reopen Mistake Book to see saved records.
+
+Run `npm test` at the repository root for database and regression checks. The separate browser checks use Playwright, a temporary PGlite database with the project migrations, simulated Supabase sessions and a local REST adapter. Each test suite saves temporary screenshots in its own `screenshots/playwright-*` folder. Teardown removes that run's screenshots on success or failure and reports the count. Existing screenshots stay untouched. With root and web dependencies installed, run these commands from the root.
 
 ```sh
 npm install --no-save playwright
 npx playwright install chromium
-node --test tests/browser/mistake-inbox.mjs
+node --test --test-concurrency=1 tests/browser/mistake-inbox.mjs tests/browser/mistake-dashboard.mjs
 ```
 
 To use an installed Edge or Chrome instead of downloading Chromium, set `BROWSER_CHANNEL` to `msedge` or `chrome` and skip the browser installation step.
@@ -78,9 +86,11 @@ src/
 ├── components/
 │   ├── CardManager/CardManager.jsx            # Browse, edit, delete cards
 │   ├── Editor/EditorPane.jsx                  # CodeMirror editor (front/back fields)
+│   ├── HomeDashboard.jsx                      # Signed-in home and learning actions
+│   ├── WorkspaceLayout.jsx                    # Shared breadcrumbs and account controls
 │   ├── MistakeBook/                           # Quick capture and Inbox
 │   ├── Preview/PreviewPane.jsx                # Live Markdown/LaTeX preview
-│   └── Toolbar/Toolbar.jsx                    # Top navigation bar
+│   └── Toolbar/Toolbar.jsx                    # Deck selector and card actions
 ├── hooks/useMistakeBook.js                    # Capture and Inbox request state
 ├── hooks/useSupabase.js                       # Supabase CRUD operations
 ├── lib/mistakeBook/records.js                 # Record commands and Inbox queries

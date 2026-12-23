@@ -27,7 +27,7 @@ export function useSupabase() {
 
   // ── Decks ───────────────────────────────────────────────────────
 
-  /** Fetch all decks, newest first. */
+  /** Fetch all decks, newest first. Return null if unavailable. */
   const fetchDecks = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -41,7 +41,7 @@ export function useSupabase() {
       return data;
     } catch (e) {
       setError(e.message);
-      return [];
+      return null;
     } finally {
       setLoading(false);
     }

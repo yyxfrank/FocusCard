@@ -41,6 +41,33 @@ Run `node --test tests/mistake-database.test.mjs` at the repository root for
 the PGlite checks. Before deploying, verify schema exposure, grants and
 concurrent edits with independent sessions in Supabase staging.
 
+## Mistake Profile counts (Slice 1.3)
+
+For a local check, run `node --test tests/mistake-database.test.mjs`
+from the repository root. It applies the migrations to a disposable
+PGlite database and tests counts with two simulated accounts.
+
+For a persistent test project, confirm the Web client's
+`VITE_SUPABASE_URL` points to that project's URL. Open the project's
+[SQL Editor](https://supabase.com/docs/guides/database/functions) and
+choose **New query**. Check that the two foundation migrations above
+have already been applied.
+
+After both foundation migrations, apply [the dashboard query](migrations/202612230003_mistake_book_dashboard.sql).
+Paste the whole file, including `begin` and `commit`, and click **Run**.
+In a separate query, check the registration with
+`select to_regprocedure('public.mb_dashboard_counts()');`.
+Expect a function name. To verify the counts, sign in to the Web app
+with a test account and open **Profile → Mistake Profile**. Calling the function without a signed-in identity
+raises `Sign in to view your dashboard`.
+
+The read-only `mb_dashboard_counts()` RPC takes no arguments and runs with
+the authenticated caller's privileges and RLS. It counts all published
+records, including archived ones, and the unarchived published `inbox`
+subset in a single statement. No content or other users' counts are returned.
+If the RPC is missing, Mistake Profile shows a retryable error. Home
+still works independently. The migration creates no new tables.
+
 ## Web AI assistant (bring your own API key)
 
 Deploy the new authenticated Edge Function from the linked project root:
@@ -59,7 +86,7 @@ The standard Edge Function `SUPABASE_URL` and `SUPABASE_ANON_KEY` environment
 variables are sufficient. No AI keys or new database migration are required
 on the server. Never log request bodies or add API keys to VITE_* variables.
 
-Open the avatar > AI 助手 in the web profile, select a service, enter its API
+Choose **Profile** in the top-left workspace menu, find **AI 助手**, select a service, enter its API
 key and model, and save. Settings and all provider keys live only in the
 authenticated React App's memory; refreshing, closing the page, signing out
 or changing accounts requires entering the keys again. Keys are not saved in
@@ -95,8 +122,8 @@ Tests mock provider responses and do not spend real API credits.
 ## Web account overview
 
 Apply `migrations/202610130001_account_overview.sql` after the ownership and
-username migrations to enable the web account page. Click the top-left avatar
-in the editor to open it. Deck names open their card list; right-click a deck
+username migrations to enable the web account page. Choose **Profile** in
+the top-left workspace menu. Deck names open their card list. Right-click a deck
 or use its ⋯ button to browse cards, add a card, or review that deck.
 
 The read-only `get_account_overview` RPC aggregates all owned decks and cards

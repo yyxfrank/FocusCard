@@ -1,0 +1,478 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { PGlite } from '@electric-sql/pglite';
+
+const alice = '10000000-0000-0000-0000-000000000001';
+const bob = '20000000-0000-0000-0000-000000000002';
+const tables = ['mb_subjects', 'mb_topics', 'mb_years', 'mb_courses', 'mb_records'];
+const foundation = [
+  '202612230001_mistake_book_foundation',
+  '202612230002_mistake_book_record_commands',
+  '202612230003_mistake_book_dashboard',
+];
+
+test('Mistake Book database foundation', async (t) => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  const rows = async (sql, params) => (await db.query(sql, params)).rows;
+  const one = async (sql, params) => {
+    const result = await rows(sql, params);
+    assert.equal(result.length, 1);
+    return result[0];
+  };
+  const migrate = async (names) => {
+    for (const name of names) {
+      await db.exec(await readFile(new URL(`../supabase/migrations/${name}.sql`, import.meta.url), 'utf8'));
+    }
+  };
+  const migrateFoundation = async () => {
+    await db.exec('set role migrator');
+    await migrate(foundation);
+    await db.exec('reset role');
+  };
+  const asUser = async (id) => {
+    await db.exec('reset role');
+    await db.query("select set_config('request.jwt.claim.sub', $1, false)", [id]);
+    await db.exec('set role authenticated');
+  };
+  const create = (id, text, note = null) =>
+    one('select * from public.mb_create_record($1, $2, $3)', [id, text, note]);
+  const read = (id) => one('select * from public.mb_records where id = $1', [id]);
+  const edit = (id, revision, { note = null, observed = null, question = null, reasoning = null, source = null } = {}) =>
+    one('select * from public.mb_edit_record($1, $2, $3, $4, $5, $6, $7)',
+      [id, revision, note, observed, question, reasoning, source]);
+  const classify = (id, revision, { kind = null, reason = null, course = null, subject = null, topic = null, tags = [] } = {}) =>
+    one('select * from public.mb_classify_record($1, $2, $3, $4, $5, $6, $7, $8)',
+      [id, revision, kind, reason, course, subject, topic, tags]);
+  const archive = (id, revision, value) =>
+    one('select * from public.mb_set_record_archived($1, $2, $3)', [id, revision, value]);
+  const subject = (name) => one('insert into public.mb_subjects(name) values ($1) returning *', [name]);
+  const topic = (parent, name) =>
+    one('insert into public.mb_topics(subject_id, name) values ($1, $2) returning *', [parent, name]);
+  const year = (name) => one('insert into public.mb_years(name) values ($1) returning *', [name]);
+  const course = (parent, name) =>
+    one('insert into public.mb_courses(year_id, name) values ($1, $2) returning *', [parent, name]);
+
+  await db.exec(`
+    create role anon;
+    create role authenticated;
+    create role service_role bypassrls;
+    -- Like hosted Supabase, the migration role can use auth but cannot grant its usage.
+    create role migrator createrole;
+    grant create on database postgres to migrator;
+    grant create, usage on schema public to migrator with grant option;
+    create schema auth;
+    create table auth.users(id uuid primary key, raw_user_meta_data jsonb);
+    create function auth.uid() returns uuid language sql stable as
+      'select nullif(current_setting(''request.jwt.claim.sub'', true), '''')::uuid';
+    grant usage on schema auth to authenticated, migrator;
+    grant references on auth.users to migrator;
+    insert into auth.users values ('${alice}', '{}'), ('${bob}', '{"role":"administrator"}');
+  `);
+  await migrate([
+    '202610080001_user_isolation_and_reviews', '202610100001_refresh_review_rpcs',
+    '202610100002_username_login', '202610130001_account_overview',
+  ]);
+  await db.exec("insert into public.decks(name) values ('Legacy')");
+  await asUser(alice);
+  const deck = await one("insert into public.decks(name, daily_review_limit) values ('Math', 1) returning id");
+  const card = await one("insert into public.cards(deck_id, front, back) values ($1, 'Q', 'A') returning id", [deck.id]);
+  await db.query("select public.record_review($1, 2, 2.3, now() + interval '2 days')", [card.id]);
+  await db.exec("insert into public.check_ins(check_in_date) values ('2026-12-22')");
+  const flashcards = () => one(`select public.get_account_overview('2099-01-01') as overview,
+    public.get_daily_review_count($1) as reviewed, (select count(*) from public.get_due_counts()) as due,
+    (select to_jsonb(c) from public.cards c where id = $2) as card`, [deck.id, card.id]);
+  const before = await flashcards();
+  // Exercise explicit revocations even on installations with broad defaults.
+  await db.exec(`reset role;
+    alter default privileges for role migrator in schema public grant all on tables to public, anon, authenticated, service_role;
+    alter default privileges for role migrator grant execute on functions to anon, authenticated, service_role;`);
+  await migrateFoundation();
+
+  await t.test('dashboard counts published records and the live Inbox for the caller across all pages', async () => {
+    const counts = async () => (await one('select public.mb_dashboard_counts() as counts')).counts;
+    await asUser(alice);
+    assert.deepEqual(await counts(), { total: 0, inbox: 0 });
+    await db.exec('reset role; begin');
+    try {
+      await db.query(`insert into public.mb_records(id, user_id, captured_text, published_at)
+        select gen_random_uuid(), $1, 'Entry ' || n, now() from generate_series(1, 1001) n`, [alice]);
+      await db.query('insert into public.mb_records(id, user_id) values (gen_random_uuid(), $1)', [alice]);
+      await asUser(alice);
+      const item = await create(randomUUID(), 'Check the denominator');
+      assert.deepEqual(await counts(), { total: 1002, inbox: 1002 });
+      const hidden = await archive(item.id, item.revision, true);
+      assert.deepEqual(await counts(), { total: 1002, inbox: 1001 });
+      const restored = await archive(item.id, hidden.revision, false);
+      assert.deepEqual(await counts(), { total: 1002, inbox: 1002 });
+      await edit(item.id, restored.revision, { reasoning: 'Cancelled a possible zero' });
+      assert.deepEqual(await counts(), { total: 1002, inbox: 1001 });
+      await asUser(bob);
+      assert.deepEqual(await counts(), { total: 0, inbox: 0 });
+      await create(randomUUID(), 'A private record');
+      assert.deepEqual(await counts(), { total: 1, inbox: 1 });
+      await asUser(alice);
+      assert.deepEqual(await counts(), { total: 1002, inbox: 1001 });
+    } finally {
+      await db.exec('rollback');
+    }
+  });
+
+  await t.test('authenticated text capture preserves the original and allows incomplete records', async () => {
+    await asUser(alice);
+    const text = ' \n  计算 x²\n\t';
+    const item = await create(randomUUID(), text);
+    assert.deepEqual(await read(item.id), item);
+    assert.equal(item.user_id, alice);
+    assert.equal(item.captured_text, text);
+    assert.deepEqual(item.published_at, item.captured_at);
+    assert.deepEqual(item.created_at, item.updated_at);
+    assert.equal(item.workflow, 'inbox');
+    assert.equal(item.revision, 1);
+    assert.deepEqual(item.tags, []);
+    for (const key of ['kind', 'capture_reason', 'subject_id', 'topic_id', 'course_id', 'observed_at',
+      'note', 'question_md', 'original_reasoning_md', 'source_text', 'archived_at']) {
+      assert.equal(item[key], null, key);
+    }
+    for (const blank of [null, '', ' \t\r\n', '\u00a0\u3000\ufeff']) {
+      await assert.rejects(create(randomUUID(), blank, 'note alone'), /capture text required/);
+    }
+    assert.deepEqual(await rows('select id from public.mb_records'), [{ id: item.id }]);
+  });
+
+  await t.test('only unpublished rows can lack original text, and blanks cannot be stored', async () => {
+    await db.exec('reset role');
+    const pending = await one(`insert into public.mb_records(id, user_id, captured_text)
+      values (gen_random_uuid(), $1, null) returning *`, [alice]);
+    assert.equal(pending.captured_text, null);
+    assert.equal(pending.published_at, null);
+    await assert.rejects(db.query(`insert into public.mb_records(id, user_id, captured_text, published_at)
+      values (gen_random_uuid(), $1, null, now())`, [alice]), { code: '23514' });
+    await assert.rejects(db.query(`insert into public.mb_records(id, user_id, captured_text)
+      values (gen_random_uuid(), $1, $2)`, [alice, ' \n\t']), { code: '23514' });
+    await asUser(alice);
+    await assert.rejects(edit(pending.id, 1, { question: 'transcription' }), /Record not found/);
+    await assert.rejects(classify(pending.id, 1, { kind: 'problem' }), /Record not found/);
+    await assert.rejects(archive(pending.id, 1, true), /Record not found/);
+  });
+
+  await t.test('idempotent creation compares original inputs even after edits', async () => {
+    await asUser(alice);
+    const id = randomUUID();
+    const initial = await create(id, 'evidence', 'initial');
+    assert.deepEqual(await create(id, 'evidence', 'initial'), initial);
+    const changed = await edit(id, 1, { note: 'edited' });
+    assert.deepEqual(await create(id, 'evidence', 'initial'), changed);
+    await assert.rejects(create(id, 'evidence', 'edited'), /Record ID conflict/);
+    await assert.rejects(create(id, 'other', 'initial'), /Record ID conflict/);
+    await assert.rejects(create(id, 'evidence', null), /Record ID conflict/);
+    assert.deepEqual(await read(id), changed);
+  });
+
+  await t.test('names are trimmed, nonblank and locally unique within each owner and parent', async () => {
+    await asUser(alice);
+    const math = await subject(' \tMath\n');
+    assert.equal(math.name, 'Math');
+    assert.equal(math.revision, 1);
+    assert.equal(math.user_id, alice);
+    await assert.rejects(subject(' mATH '), { code: '23505' });
+    await assert.rejects(subject('\n\t'), { code: '23514' });
+    await topic(math.id, 'Probability');
+    await assert.rejects(topic(math.id, ' probability '), { code: '23505' });
+    await topic((await subject('Statistics')).id, 'Probability');
+    const y = await year('2026');
+    await assert.rejects(year(' 2026 '), { code: '23505' });
+    await course(y.id, 'Calculus');
+    await assert.rejects(course(y.id, 'CALCULUS'), { code: '23505' });
+    await course((await year('2027')).id, 'Calculus');
+    await asUser(bob);
+    await topic((await subject('Math')).id, 'Probability');
+    await course((await year('2026')).id, 'Calculus');
+  });
+
+  await t.test('referenced parents cannot be deleted and server-side renames only revise their own row', async () => {
+    await asUser(alice);
+    const s = await subject('Chemistry');
+    const child = await topic(s.id, 'Equilibrium');
+    const y = await year('2029');
+    const c = await course(y.id, 'Organic chemistry');
+    const { id } = await create(randomUUID(), 'observation');
+    const saved = await classify(id, 1, { subject: s.id, topic: child.id, course: c.id });
+    await db.exec('reset role');
+    for (const [table, row] of [
+      ['mb_subjects', s], ['mb_topics', child], ['mb_years', y], ['mb_courses', c],
+    ]) {
+      await assert.rejects(db.query(`delete from public.${table} where id = $1`, [row.id]), { code: '23503' });
+      const renamed = await one(`update public.${table} set name = $2, revision = 99, updated_at = '2000-01-01'
+        where id = $1 returning *`, [row.id, `  ${row.name} new  `]);
+      assert.equal(renamed.name, `${row.name} new`);
+      assert.equal(renamed.revision, 2);
+      assert.ok(renamed.updated_at >= row.updated_at);
+    }
+    await asUser(alice);
+    assert.deepEqual(await read(id), saved);
+  });
+
+  await t.test('classification checks parentage and codes, normalizes tags and leaves Inbox unchanged', async () => {
+    await asUser(alice);
+    const subjectId = (await subject('Algebra')).id;
+    const topicId = (await topic(subjectId, 'Groups')).id;
+    const other = (await subject('Geometry')).id;
+    const courseId = (await course((await year('2025')).id, 'Structures')).id;
+    const { id } = await create(randomUUID(), 'belief', 'private note');
+    await assert.rejects(classify(id, 1, { topic: topicId }), { code: '23514' });
+    await assert.rejects(classify(id, 1, { subject: other, topic: topicId }), { code: '23503' });
+    await assert.rejects(classify(id, 1, { kind: 'quiz' }), { code: '23514' });
+    await assert.rejects(classify(id, 1, { reason: 'unknown' }), { code: '23514' });
+    const result = await classify(id, 1, {
+      kind: 'concept', reason: 'conceptual_gap', subject: subjectId, topic: topicId,
+      course: courseId, tags: [' Proof ', 'proof', '\t', ' A ', null, 'a'],
+    });
+    assert.equal(result.workflow, 'inbox');
+    assert.equal(result.kind, 'concept');
+    assert.equal(result.capture_reason, 'conceptual_gap');
+    assert.equal(result.subject_id, subjectId);
+    assert.equal(result.topic_id, topicId);
+    assert.equal(result.course_id, courseId);
+    assert.deepEqual(result.tags, ['a', 'proof']);
+    assert.equal(result.note, 'private note');
+    assert.equal(result.question_md, null);
+    assert.equal(result.revision, 2);
+    const cleared = await classify(id, 2, { kind: 'problem', subject: subjectId });
+    assert.equal(cleared.topic_id, null);
+    assert.equal(cleared.course_id, null);
+    assert.deepEqual(cleared.tags, []);
+  });
+
+  await t.test('first saved reasoning starts analysis, and no transition can bypass confirmation', async () => {
+    await asUser(alice);
+    const initial = await create(randomUUID(), 'original');
+    const { id } = initial;
+    await classify(id, 1, { kind: 'concept' });
+    const transcription = await edit(id, 2, { question: 'example', reasoning: ' \n' });
+    assert.equal(transcription.kind, 'concept');
+    assert.equal(transcription.workflow, 'inbox');
+    await db.exec('reset role');
+    const transition = (state) => db.query('update public.mb_records set workflow = $2 where id = $1', [id, state]);
+    for (const state of ['unknown', 'analysing', 'complete']) {
+      await assert.rejects(transition(state), /Invalid record workflow/);
+    }
+    await asUser(alice);
+    const analysis = await edit(id, 3, { reasoning: 'I assumed x > 0', observed: '2026-12-01Z', source: 'paper' });
+    assert.equal(analysis.workflow, 'analysing');
+    assert.equal(analysis.original_reasoning_md, 'I assumed x > 0');
+    assert.equal(analysis.source_text, 'paper');
+    assert.equal(analysis.observed_at.toISOString(), '2026-12-01T00:00:00.000Z');
+    assert.equal(analysis.captured_text, initial.captured_text);
+    assert.deepEqual(analysis.captured_at, initial.captured_at);
+    assert.equal(analysis.revision, 4);
+    await db.exec('reset role');
+    await assert.rejects(transition('complete'), /Invalid record workflow/);
+    await assert.rejects(transition('inbox'), /Invalid record workflow/);
+    await assert.rejects(db.query("update public.mb_records set captured_text = 'rewrite' where id = $1", [id]), /original capture/);
+    await assert.rejects(db.query('update public.mb_records set user_id = $2 where id = $1', [id, bob]), /identity/);
+    await asUser(alice);
+    assert.deepEqual(await read(id), analysis);
+  });
+
+  await t.test('conflicting revisions cannot overwrite edits or reversible archive state', async () => {
+    await asUser(alice);
+    const { id } = await create(randomUUID(), 'preserve');
+    const saved = await edit(id, 1, { reasoning: 'reasoning' });
+    assert.equal(saved.revision, 2);
+    await assert.rejects(edit(id, 1, { note: 'stale' }), /revision conflict/);
+    await assert.rejects(classify(id, 1, { kind: 'concept' }), /revision conflict/);
+    await assert.rejects(classify(id, null), /revision conflict/);
+    await assert.rejects(archive(id, 1, true), /revision conflict/);
+    assert.deepEqual(await read(id), saved);
+    const hidden = await archive(id, 2, true);
+    assert.equal(hidden.revision, 3);
+    assert.ok(hidden.archived_at);
+    assert.equal(hidden.workflow, 'analysing');
+    assert.deepEqual(await archive(id, 3, true), hidden);
+    await assert.rejects(archive(id, 2, false), /revision conflict/);
+    const restored = await archive(id, 3, false);
+    assert.equal(restored.archived_at, null);
+    assert.equal(restored.revision, 4);
+    assert.equal(restored.original_reasoning_md, 'reasoning');
+    assert.ok(restored.updated_at >= saved.updated_at);
+  });
+
+  await t.test('one revision per transaction and rollback after a late classification error', async () => {
+    await asUser(alice);
+    const { id } = await create(randomUUID(), 'original');
+    await db.exec('begin; savepoint detail');
+    await edit(id, 1, { note: 'committed' });
+    await db.exec('release savepoint detail');
+    const committed = await classify(id, 2, { kind: 'problem' });
+    await db.exec('commit');
+    assert.equal(committed.revision, 2);
+    await db.exec('begin');
+    await edit(id, 2, { note: 'temporary' });
+    await assert.rejects(classify(id, 3, { course: randomUUID() }), { code: '23503' });
+    await db.exec('rollback');
+    assert.deepEqual(await read(id), committed);
+  });
+
+  await t.test('foreign records, taxonomy and courses stay isolated even for an administrator label', async () => {
+    await asUser(alice);
+    const s = await subject('Physics');
+    const subtopic = await topic(s.id, 'Motion');
+    const y = await year('2028');
+    const c = await course(y.id, 'Mechanics');
+    const { id } = await create(randomUUID(), 'private');
+    const owned = await classify(id, 1, { subject: s.id, topic: subtopic.id, course: c.id });
+    await asUser(bob);
+    for (const table of tables) {
+      assert.deepEqual(await rows(`select * from public.${table} where user_id = $1`, [alice]), []);
+    }
+    for (const unavailable of [id, randomUUID()]) {
+      await assert.rejects(edit(unavailable, 2), /Record not found/);
+      await assert.rejects(archive(unavailable, 2, true), /Record not found/);
+      await assert.rejects(classify(unavailable, 2), /Record not found/);
+      await assert.rejects(db.query('select mb_private.set_record_archived($1, 2, true)', [unavailable]), /Record not found/);
+    }
+    await assert.rejects(create(id, 'private'), /Record ID conflict/);
+    await assert.rejects(topic(s.id, 'Foreign'), { code: '23503' });
+    await assert.rejects(course(y.id, 'Foreign'), { code: '23503' });
+    const local = await subject('Physics');
+    const ownRecord = await create(randomUUID(), 'mine');
+    for (const fields of [
+      { subject: s.id }, { subject: s.id, topic: subtopic.id },
+      { subject: local.id, topic: subtopic.id }, { course: c.id }, { course: randomUUID() },
+    ]) {
+      await assert.rejects(classify(ownRecord.id, 1, fields), { code: '23503' });
+    }
+    assert.deepEqual(await read(ownRecord.id), ownRecord);
+    await asUser(alice);
+    assert.deepEqual(await read(id), owned);
+  });
+
+  await t.test('direct client writes cannot set identity, revision, evidence, workflow or archive', async () => {
+    await asUser(alice);
+    const item = await create(randomUUID(), 'immutable');
+    const denied = { code: '42501' };
+    await assert.rejects(db.exec(`insert into public.mb_records(id, captured_text, published_at)
+      values (gen_random_uuid(), 'direct', now())`), denied);
+    for (const assignment of [
+      "note = 'edit'", 'captured_text = null', 'captured_at = now()', 'published_at = null',
+      "workflow = 'complete'", 'archived_at = now()', 'revision = 99', 'updated_at = now()',
+      'user_id = gen_random_uuid()', 'id = gen_random_uuid()', "tags = '{fake}'", "kind = 'concept'",
+      'revision_xid = pg_current_xact_id()', 'capture_note_digest = null',
+    ]) {
+      await assert.rejects(db.query(`update public.mb_records set ${assignment} where id = $1`, [item.id]), denied);
+    }
+    for (const table of tables) {
+      await assert.rejects(db.exec(`delete from public.${table}`), denied);
+      await assert.rejects(db.exec(`update public.${table} set revision = 42`), denied);
+    }
+    await assert.rejects(db.query("insert into public.mb_subjects(name, user_id) values ('fake', $1)", [bob]), denied);
+    await assert.rejects(db.exec("insert into public.mb_years(name, revision) values ('fake', 2)"), denied);
+    await assert.rejects(db.exec("insert into public.mb_subjects(name, id) values ('fake', gen_random_uuid())"), denied);
+    await assert.rejects(db.query('select mb_private.lock_record($1, 1)', [item.id]), denied);
+    assert.deepEqual(await read(item.id), item);
+  });
+
+  await t.test('anonymous and missing-identity sessions cannot read or invoke commands', async () => {
+    const calls = [
+      "create_record(gen_random_uuid(), 'text', null)",
+      'edit_record(gen_random_uuid(), 1, null, null, null, null, null)',
+      'classify_record(gen_random_uuid(), 1, null, null, null, null, null, null)',
+      'set_record_archived(gen_random_uuid(), 1, true)',
+    ];
+    await asUser('');
+    await assert.rejects(db.query('select public.mb_dashboard_counts()'), /Sign in/);
+    for (const table of tables) assert.deepEqual(await rows(`select * from public.${table}`), []);
+    await assert.rejects(subject('Missing identity'), { code: '42501' });
+    for (const call of calls) {
+      await assert.rejects(db.query(`select public.mb_${call}`), /Sign in/);
+      await assert.rejects(db.query(`select mb_private.${call}`), /Sign in/);
+    }
+    await db.exec('reset role; set role anon');
+    await assert.rejects(db.query('select public.mb_dashboard_counts()'), { code: '42501' });
+    for (const table of tables) await assert.rejects(db.query(`select * from public.${table}`), { code: '42501' });
+    await assert.rejects(subject('Anonymous'), { code: '42501' });
+    for (const call of calls) {
+      await assert.rejects(db.query(`select public.mb_${call}`), { code: '42501' });
+      await assert.rejects(db.query(`select mb_private.${call}`), { code: '42501' });
+    }
+  });
+
+  await t.test('RLS and function grants survive broad defaults and migration replay on populated tables', async () => {
+    await asUser(alice);
+    const saved = await create(randomUUID(), 'keep through replay');
+    await db.exec('reset role');
+    await migrateFoundation();
+    const relations = await rows(`select relname, relrowsecurity,
+      has_table_privilege('authenticated', oid, 'UPDATE,DELETE,TRUNCATE') as mutable,
+      has_table_privilege('anon', oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE') as anonymous
+      from pg_class where relnamespace = 'public'::regnamespace and relkind = 'r' and relname = any($1)`, [tables]);
+    assert.equal(relations.length, tables.length);
+    for (const row of relations) {
+      assert.ok(row.relrowsecurity && !row.mutable && !row.anonymous, row.relname);
+    }
+    const functions = await rows(`select proname, prosecdef, pronamespace::regnamespace::text as schema,
+      pg_get_userbyid(proowner) as owner,
+      has_function_privilege('anon', oid, 'EXECUTE') as anonymous,
+      has_function_privilege('service_role', oid, 'EXECUTE') as service
+      from pg_proc where (pronamespace = 'public'::regnamespace and left(proname, 3) = 'mb_')
+        or pronamespace = 'mb_private'::regnamespace`);
+    for (const fn of functions) {
+      assert.equal(fn.anonymous, false, fn.proname);
+      assert.equal(fn.service, false, fn.proname);
+      if (fn.prosecdef) {
+        assert.equal(fn.schema, 'mb_private', fn.proname);
+        assert.equal(fn.owner, 'mb_record_writer', fn.proname);
+      }
+    }
+    const role = await one(`select rolcanlogin, rolsuper, rolbypassrls,
+      has_schema_privilege(oid, 'mb_private', 'CREATE') as can_create,
+      has_schema_privilege(oid, 'auth', 'USAGE') as auth_access,
+      pg_has_role('authenticated', oid, 'MEMBER') as client_member
+      from pg_roles where rolname = 'mb_record_writer'`);
+    for (const [privilege, granted] of Object.entries(role)) assert.equal(granted, false, privilege);
+    await asUser(alice);
+    assert.deepEqual(await read(saved.id), saved);
+    assert.equal((await edit(saved.id, 1)).revision, 2);
+  });
+
+  await t.test('removing an account clears its linked records and labels without disturbing other owners', async () => {
+    const departing = randomUUID();
+    await db.exec('reset role');
+    await db.query(`insert into auth.users values ($1, '{"username":"departing"}')`, [departing]);
+    const linked = async (owner) => {
+      await asUser(owner);
+      const s = await subject('Optics');
+      const t = await topic(s.id, 'Lenses');
+      const c = await course((await year('2030')).id, 'Light');
+      const { id } = await create(randomUUID(), 'refraction');
+      return classify(id, 1, { subject: s.id, topic: t.id, course: c.id });
+    };
+    const retained = await linked(bob);
+    await linked(departing);
+    await db.exec('reset role');
+    await db.query('delete from auth.users where id = $1', [departing]);
+    for (const table of tables) {
+      assert.deepEqual(await rows(`select id from public.${table} where user_id = $1`, [departing]), []);
+    }
+    await asUser(bob);
+    assert.deepEqual(await read(retained.id), retained);
+  });
+
+  await t.test('existing Flashcards schedules, quota, check-ins, owner visibility and legacy rows survive', async () => {
+    await asUser(alice);
+    assert.deepEqual(await flashcards(), before);
+    assert.equal(before.reviewed, 1);
+    assert.equal(before.overview.decks.length, 1);
+    assert.equal(before.overview.check_in_dates.length, 1);
+    const second = await one("insert into public.cards(deck_id, front, back) values ($1, 'Q2', 'A2') returning id", [deck.id]);
+    await assert.rejects(db.query("select public.record_review($1, 1, 2.5, now() + interval '1 day')", [second.id]), /Daily review limit/);
+    await asUser(bob);
+    assert.deepEqual(await rows('select * from public.cards'), []);
+    assert.deepEqual(await rows('select * from public.review_events'), []);
+    await db.exec('reset role');
+    assert.deepEqual(await rows('select name from public.decks where user_id is null'), [{ name: 'Legacy' }]);
+  });
+});

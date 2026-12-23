@@ -17,7 +17,6 @@ import { CardContent } from '../Preview/PreviewPane.jsx';
  * @param {string}   props.deckName     — Name of the current deck.
  * @param {function} props.onEditCard   — Called with (card) to populate editor.
  * @param {function} props.onDeleteCard — Called with (id) to delete a card.
- * @param {function} props.onBack       — Called with no args to return to editor.
  * @param {boolean}  props.loading      — True while cards are being fetched.
  */
 export default function CardManager({
@@ -25,8 +24,6 @@ export default function CardManager({
   deckName = '',
   onEditCard,
   onDeleteCard,
-  onBack,
-  backLabel = 'Back',
   loading,
 }) {
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
@@ -44,15 +41,6 @@ export default function CardManager({
       {/* ── Header ──────────────────────────────────────────────── */}
       <div className="flex items-center justify-between px-4 py-3 border-b border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
         <div className="flex items-center gap-3">
-          <button
-            onClick={onBack}
-            className="flex items-center gap-1 text-sm text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 transition-colors cursor-pointer"
-          >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" />
-            </svg>
-            {backLabel}
-          </button>
           <span className="text-sm font-medium text-gray-900 dark:text-white">
             {deckName || 'Cards'}
           </span>

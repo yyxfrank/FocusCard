@@ -1,11 +1,12 @@
-import { lazy, Suspense, useState, useEffect, useCallback, useRef } from 'react';
+import { lazy, Suspense, useState, useEffect, useCallback } from 'react';
+import WorkspaceLayout from './components/WorkspaceLayout.jsx';
 import Toolbar from './components/Toolbar/Toolbar.jsx';
 import EditorPane from './components/Editor/EditorPane.jsx';
 import PreviewPane from './components/Preview/PreviewPane.jsx';
 import CardManager from './components/CardManager/CardManager.jsx';
 import ReviewPane from './components/Review/ReviewPane.jsx';
 import UserProfile from './components/UserProfile/UserProfile.jsx';
-import { streakFromDates } from './utils/calendar.js';
+import HomeDashboard from './components/HomeDashboard.jsx';
 import { useSupabase } from './hooks/useSupabase.js';
 import { supabase } from './lib/supabase.js';
 import { splitCodeExample } from './utils/codeExample.js';
@@ -14,17 +15,24 @@ import { useAIAnswer } from './hooks/useAIAnswer.js';
 import './index.css';
 
 const mistakeBookEnabled = import.meta.env.VITE_MISTAKE_BOOK_ENABLED === 'true';
+const defaultWorkspace = mistakeBookEnabled ? 'home' : 'cards';
+
+function initialWorkspace() {
+  const view = new URLSearchParams(window.location.search).get('view');
+  if (view === 'cards' || view === 'profile' || (view === 'mistake-book' && mistakeBookEnabled)) return view;
+  return defaultWorkspace;
+}
+
 const MistakeBook = lazy(() => import('./components/MistakeBook/MistakeBook.jsx')
   .catch(() => ({ default: MistakeBookUnavailable })));
 
-function MistakeBookUnavailable({ onBack }) {
-  return <main className="p-6 text-sm">
-    <p role="alert">Mistake Book couldn’t load. Save any card drafts, then reload the page to retry.</p>
-    <button className="mt-4 underline" onClick={onBack}>← Back to cards</button>
-  </main>;
+function MistakeBookUnavailable({ navigation }) {
+  return <WorkspaceLayout navigation={navigation}>
+    <p className="p-6 text-sm" role="alert">Mistake Book couldn’t load. Save any card drafts, then reload the page to retry.</p>
+  </WorkspaceLayout>;
 }
 
-function App({ user }) {
+function App({ user, accountBar }) {
   const {
     error: dbError,
     fetchDecks,
@@ -38,25 +46,29 @@ function App({ user }) {
 
   const [front, setFront] = useState('');
   const [back, setBack] = useState('');
-  const [decks, setDecks] = useState([]);
+  // undefined while loading, null on failure, [] for an empty account.
+  const [decks, setDecks] = useState();
   const [selectedDeckId, setSelectedDeckId] = useState(null);
   const [selectedDeckName, setSelectedDeckName] = useState('');
   const [saving, setSaving] = useState(false);
-  const [inMistakeBook, setInMistakeBook] = useState(false);
-  const restoreMistakeFocus = useRef(false);
-  const [reviewing, setReviewing] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
-  const [profileUsername, setProfileUsername] = useState(user.user_metadata?.username || '');
-  const [streak, setStreak] = useState(0);
-  const refreshStreak = useCallback(async () => {
-    const { data, error } = await supabase.from('check_ins').select('check_in_date').order('check_in_date', { ascending: false }).limit(400);
-    if (!error) setStreak(streakFromDates(data ?? []));
+  const [workspace, setWorkspace] = useState(initialWorkspace);
+  const [homeFocus, setHomeFocus] = useState(null);
+  const [profilePanel, setProfilePanel] = useState(mistakeBookEnabled ? 'mistakes' : 'cards');
+  // Reviewing a different deck must leave the editor and its draft intact.
+  const [reviewDeckId, setReviewDeckId] = useState(null);
+  const reviewing = Boolean(reviewDeckId);
+  const profileOpen = workspace === 'profile';
+  // AuthGate mounts App only after sign-in. Consume the one-time destination
+  // without persisting it for a reload or the next account.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('view')) return;
+    url.searchParams.delete('view');
+    window.history.replaceState(window.history.state, '', url);
   }, []);
-  useEffect(() => { void refreshStreak(); }, [refreshStreak]);
 
   // ── Browsing / card management states ───────────────────────────
   const [browsing, setBrowsing] = useState(false);
-  const [browseFromProfile, setBrowseFromProfile] = useState(false);
   const [cards, setCards] = useState([]);
   const [cardsLoading, setCardsLoading] = useState(false);
   const [editingCardId, setEditingCardId] = useState(null); // null = creating new; set = editing existing
@@ -67,8 +79,9 @@ function App({ user }) {
   // Credentials intentionally live only in this authenticated App instance.
   const [aiSettings, setAISettings] = useState(initialAISettings);
   const applyAIAnswer = useCallback((answer) => { setBack(answer); setDirty(true); }, []);
+  const editorOpen = workspace === 'cards' && !browsing && !reviewing;
   const ai = useAIAnswer({ front, back, deckId: selectedDeckId, cardId: editingCardId,
-    active: !inMistakeBook && !profileOpen && !browsing && !reviewing && !saving,
+    active: editorOpen && !saving,
     settings: aiSettings, onAnswer: applyAIAnswer });
   const { cancel: cancelAI, busy: aiBusy } = ai;
   const handleGenerateAI = () => {
@@ -76,19 +89,36 @@ function App({ user }) {
     if (back.trim() && !window.confirm('AI回答将替换当前反面内容，是否继续？')) return;
     void ai.generate();
   };
-  const openProfile = () => { cancelAI(); setProfileOpen(true); };
-  const openMistakeBook = () => {
+  function navigate(destination) {
     if (saving) return;
+    if ((destination === 'browse' || destination === 'review') && !selectedDeckId) return;
     cancelAI();
-    restoreMistakeFocus.current = true;
-    setInMistakeBook(true);
-  };
-  const mistakeButtonRef = useCallback(button => {
-    if (button && restoreMistakeFocus.current) {
-      restoreMistakeFocus.current = false;
-      button.focus();
+    setReviewDeckId(destination === 'review' ? selectedDeckId : null);
+    if (destination === 'home') {
+      setHomeFocus(reviewing ? 'review' : workspace === 'mistake-book' ? 'capture' : workspace === 'cards' ? 'cards' : null);
     }
-  }, []);
+    // Switching workspaces preserves the card list or editor. Only an explicit
+    // card view selection changes it, including when leaving a review.
+    if (destination === 'editor' || destination === 'browse') {
+      setBrowsing(destination === 'browse');
+      setWorkspace('cards');
+    } else if (destination !== 'review') {
+      setWorkspace(destination);
+    }
+  }
+  const openEditor = () => navigate('editor');
+  const createFromHome = () => {
+    // A new-card draft resumes in place. Never turn an edit into a new card.
+    if (editingCardId) {
+      if (dirty && !window.confirm('Discard your unsaved edits and create a new flashcard?')) return;
+      setFront('');
+      setBack('');
+      setEditingCardId(null);
+      setDirty(false);
+      setFeedback(null);
+    }
+    openEditor();
+  };
 
   // ── Fetch decks on mount ─────────────────────────────────────────
   useEffect(() => {
@@ -124,7 +154,7 @@ function App({ user }) {
         setDirty(false);
         setBrowsing(false);
         setCards([]);
-        setDecks((prev) => [deck, ...prev.filter((item) => item.id !== deck.id)]);
+        setDecks((prev) => [deck, ...(prev ?? []).filter((item) => item.id !== deck.id)]);
         setSelectedDeckId(deck.id);
         setSelectedDeckName(deck.name);
         setFeedback({ type: 'success', message: `Deck "${deck.name}" created` });
@@ -140,7 +170,7 @@ function App({ user }) {
       if (selectedDeckId === id) cancelAI();
       const success = await deleteDeck(id);
       if (success) {
-        setDecks((prev) => prev.filter((d) => d.id !== id));
+        setDecks((prev) => (prev ?? []).filter((d) => d.id !== id));
         if (selectedDeckId === id) {
           setFront('');
           setBack('');
@@ -159,15 +189,8 @@ function App({ user }) {
   );
 
   // ── Browse cards ─────────────────────────────────────────────────
-  const handleBrowseCards = useCallback(() => {
-    if (!selectedDeckId) return;
-    cancelAI();
-    setBrowseFromProfile(false);
-    setBrowsing(true);
-  }, [selectedDeckId, cancelAI]);
-
   useEffect(() => {
-    if (!browsing || !selectedDeckId || profileOpen) return;
+    if (!browsing || !selectedDeckId || workspace !== 'cards') return;
     let active = true;
     setCardsLoading(true);
     fetchCards(selectedDeckId).then((data) => {
@@ -176,16 +199,18 @@ function App({ user }) {
       setCardsLoading(false);
     });
     return () => { active = false; };
-  }, [browsing, selectedDeckId, fetchCards, profileOpen]);
+  }, [browsing, selectedDeckId, fetchCards, workspace]);
 
   const handleOverviewLoaded = useCallback((overview) => {
     setDecks(overview.decks);
-    setStreak(overview.streak);
-    setProfileUsername(overview.username || '');
   }, []);
 
   const handleProfileDeckAction = useCallback((deck, action) => {
     if (saving) return;
+    if (action === 'review') {
+      setReviewDeckId(deck.id);
+      return;
+    }
     if (dirty && !window.confirm('当前闪卡有未保存的修改，是否放弃修改并打开卡包？')) return;
     cancelAI();
     setFront('');
@@ -197,10 +222,7 @@ function App({ user }) {
     setSelectedDeckId(deck.id);
     setSelectedDeckName(deck.name);
     setBrowsing(action === 'browse');
-    setBrowseFromProfile(action === 'browse');
-    setReviewing(action === 'review');
-    // A review launched from the account page returns to that page.
-    setProfileOpen(action === 'review');
+    setWorkspace('cards');
   }, [saving, dirty, cancelAI]);
 
   useEffect(() => {
@@ -210,12 +232,12 @@ function App({ user }) {
         fetchDecks().then((data) => { if (active) setDecks(data); });
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'cards' }, () => {
-        if (selectedDeckId && browsing && !profileOpen) {
+        if (selectedDeckId && browsing && workspace === 'cards') {
           fetchCards(selectedDeckId).then((data) => { if (active) setCards(data); });
         }
       }).subscribe();
     return () => { active = false; void supabase.removeChannel(channel); };
-  }, [fetchDecks, fetchCards, selectedDeckId, browsing, profileOpen]);
+  }, [fetchDecks, fetchCards, selectedDeckId, browsing, workspace]);
 
   // ── Editor content change handlers ──────────────────────────────
   const handleFrontChange = useCallback((value) => {
@@ -232,6 +254,7 @@ function App({ user }) {
 
   // ── Edit card (populate editor from card list) ──────────────────
   const handleEditCard = useCallback((card) => {
+    if (dirty && !window.confirm('Discard your unsaved changes and edit this card?')) return;
     cancelAI();
     setFront(card.front || '');
     setBack(card.back || '');
@@ -239,7 +262,7 @@ function App({ user }) {
     setDirty(false);
     setBrowsing(false);
     setFeedback(null);
-  }, [cancelAI]);
+  }, [cancelAI, dirty]);
 
   // ── Delete card ──────────────────────────────────────────────────
   const handleDeleteCard = useCallback(
@@ -308,8 +331,8 @@ function App({ user }) {
 
   // ── Keyboard listener: Cmd+Enter / Ctrl+Enter ───────────────────
   useEffect(() => {
+    if (!editorOpen) return;
     function onKeyDown(e) {
-      if (inMistakeBook || reviewing || profileOpen || browsing) return;
       if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
         e.preventDefault();
         handleSaveCard();
@@ -317,7 +340,7 @@ function App({ user }) {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleSaveCard, inMistakeBook, reviewing, profileOpen, browsing]);
+  }, [handleSaveCard, editorOpen]);
 
   // ── New Card button handler ──────────────────────────────────────
   const handleNewCard = useCallback(() => {
@@ -328,6 +351,7 @@ function App({ user }) {
       setTimeout(() => setFeedback(null), 2500);
       return;
     }
+    setBrowsing(false);
     setFront('');
     setBack('');
     setEditingCardId(null);
@@ -336,38 +360,49 @@ function App({ user }) {
   }, [selectedDeckId, dirty, aiBusy, saving]);
 
   // ── Render ───────────────────────────────────────────────────────
-  if (inMistakeBook) return (
-    <Suspense fallback={<p className="p-6 text-sm" role="status">Loading Mistake Book…</p>}>
-      <MistakeBook userId={user.id} onBack={() => setInMistakeBook(false)} />
+  const navigation = {
+    workspace: reviewing ? 'cards' : workspace,
+    cardView: reviewing ? 'review' : browsing ? 'browse' : 'editor',
+    enabled: mistakeBookEnabled, hasDeck: Boolean(selectedDeckId),
+    saving, onNavigate: navigate, accountBar,
+  };
+
+  if (workspace === 'mistake-book') return (
+    <Suspense fallback={<WorkspaceLayout navigation={navigation}>
+      <p className="p-6 text-sm" role="status">Loading Mistake Book…</p>
+    </WorkspaceLayout>}>
+      <MistakeBook userId={user.id} navigation={navigation} />
     </Suspense>
   );
 
-  if (reviewing) return <ReviewPane deckId={selectedDeckId} onCompleted={refreshStreak}
-    closeLabel={profileOpen ? '返回用户信息' : 'Back to editor'}
-    onClose={() => { setReviewing(false); void refreshStreak(); }} />;
+  if (reviewing) return <ReviewPane deckId={reviewDeckId} navigation={navigation}
+    onClose={() => setReviewDeckId(null)} />;
 
-  if (profileOpen) return <UserProfile user={user} onBack={() => setProfileOpen(false)}
-    aiSettings={aiSettings} onSaveAISettings={setAISettings}
-    onDeckAction={handleProfileDeckAction} onOverviewLoaded={handleOverviewLoaded} />;
+  if (profileOpen) return <WorkspaceLayout navigation={navigation}>
+    <UserProfile user={user} mistakeBookEnabled={mistakeBookEnabled}
+      panel={profilePanel} onChangePanel={setProfilePanel} onOpenEditor={openEditor}
+      aiSettings={aiSettings} onSaveAISettings={setAISettings}
+      onDeckAction={handleProfileDeckAction} onOverviewLoaded={handleOverviewLoaded} />
+  </WorkspaceLayout>;
 
-  return (
+  if (workspace === 'home') return <WorkspaceLayout navigation={navigation}>
+    <HomeDashboard focus={homeFocus} decks={decks}
+      onRetry={() => { setDecks(undefined); void fetchDecks().then(setDecks); }}
+      onReview={id => { setHomeFocus('review'); setReviewDeckId(id); }}
+      onCapture={() => navigate('mistake-book')} onCreateCard={createFromHome}
+      hasDraft={dirty && !editingCardId} />
+  </WorkspaceLayout>;
+
+  return <WorkspaceLayout navigation={navigation}>
     <div className="h-full flex flex-col bg-gray-50 dark:bg-gray-900">
       <Toolbar
-        username={profileUsername || user.email || '用户'}
-        onOpenProfile={openProfile}
-        streak={streak}
-        decks={decks}
+        decks={decks ?? []}
         selectedDeckId={selectedDeckId}
         selectedDeck={selectedDeckName}
         onSelectDeck={handleSelectDeck}
         onCreateDeck={handleCreateDeck}
         onDeleteDeck={handleDeleteDeck}
         onNewCard={handleNewCard}
-        onBrowseCards={handleBrowseCards}
-        onOpenMistakeBook={mistakeBookEnabled ? openMistakeBook : undefined}
-        mistakeButtonRef={mistakeButtonRef}
-        onReview={() => { if (!saving && selectedDeckId) { cancelAI(); setReviewing(true); } }}
-        browsing={browsing}
         saving={saving}
         aiBusy={aiBusy}
       />
@@ -396,8 +431,6 @@ function App({ user }) {
               deckName={selectedDeckName}
               onEditCard={handleEditCard}
               onDeleteCard={handleDeleteCard}
-              backLabel={browseFromProfile ? '返回用户信息' : 'Back'}
-              onBack={() => { setBrowsing(false); if (browseFromProfile) setProfileOpen(true); }}
               loading={cardsLoading}
             />
           </section>
@@ -416,7 +449,7 @@ function App({ user }) {
                 aiProvider={AI_PROVIDERS[aiSettings.provider].label}
                 aiConfigured={Boolean(aiSettings.providers[aiSettings.provider].apiKey)}
                 onGenerateAI={handleGenerateAI}
-                onOpenAISettings={openProfile}
+                onOpenAISettings={() => { setProfilePanel('ai'); navigate('profile'); }}
               />
             </section>
 
@@ -427,7 +460,7 @@ function App({ user }) {
         )}
       </main>
     </div>
-  );
+  </WorkspaceLayout>;
 }
 
 export default App;
