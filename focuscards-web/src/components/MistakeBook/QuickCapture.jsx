@@ -1,11 +1,13 @@
 import { useEffect, useRef } from 'react';
 
-export default function QuickCapture({ text, change, hasText, saving, feedback, save }) {
+export default function QuickCapture({ text, change, hasText, saving, feedback, save, focusOnMount }) {
   const input = useRef(null);
+  const wasSaving = useRef(false);
   const shortcut = navigator.platform?.includes('Mac') ? '⌘' : 'Ctrl';
   useEffect(() => {
-    if (!saving) input.current.focus();
-  }, [saving]);
+    if (!saving && (focusOnMount || wasSaving.current)) input.current.focus();
+    wasSaving.current = saving;
+  }, [saving, focusOnMount]);
 
   function submit(event) {
     event.preventDefault();

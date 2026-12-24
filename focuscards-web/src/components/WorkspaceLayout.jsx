@@ -15,7 +15,7 @@ function Divider() {
   return <span className="crumb-divider" aria-hidden="true">/</span>;
 }
 
-export default function WorkspaceLayout({ navigation, busy = false, leaveMessage, children }) {
+export default function WorkspaceLayout({ navigation, busy = false, leaveMessage, bookPage = 'Inbox', children }) {
   const { workspace, cardView, enabled, hasDeck, onNavigate, accountBar } = navigation;
   const locked = busy || navigation.saving;
   const inCards = workspace === 'cards';
@@ -55,7 +55,7 @@ export default function WorkspaceLayout({ navigation, busy = false, leaveMessage
               </svg>
             </div>
           </li>
-          {inBook && <li><Divider /><span aria-current="page">Inbox</span></li>}
+          {inBook && <li><Divider /><span aria-current="page">{bookPage}</span></li>}
           {inCards && <li>
             <Divider />
             <div className="card-views">

@@ -1,0 +1,205 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import WorkspaceLayout from '../WorkspaceLayout.jsx';
+import RecordClassification from './RecordClassification.jsx';
+
+const contentFields = [
+  ['question_source', 'Question source', 'e.g. Structure EP1 · Q3'],
+  ['question_md', 'Question description', 'Describe the original question, given conditions and what you were asked to find...'],
+  ['original_reasoning_md', 'Original reasoning', 'What did you originally think? Describe your approach, assumptions and reasoning...'],
+  ['corrected_solution_md', 'Corrected solution', 'Describe the correct approach, key equations, reasoning and final answer...'],
+];
+const contentOf = record => Object.fromEntries(contentFields.map(([key]) => [key, record[key] ?? '']));
+const classificationOf = record => ({
+  kind: record.kind ?? '', initial_error_type: record.initial_error_type ?? '',
+  subject_id: record.subject_id ?? '', topic_id: record.topic_id ?? '', tags: record.tags,
+});
+const discardMessage = 'Discard your unsaved changes to this record?';
+const panel = 'min-w-0 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 sm:p-5';
+const primary = 'rounded-md bg-blue-600 text-white px-4 py-2 disabled:opacity-50';
+const control = 'block w-full mt-1 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900';
+
+function DraftField({ field, value, readOnly, onChange }) {
+  const [key, label, placeholder] = field;
+  const props = { id: `record-${key}`, value, placeholder, readOnly, onChange, dir: 'auto' };
+  return <div>
+    <label htmlFor={props.id}>{label}</label>
+    {key === 'question_source'
+      ? <input {...props} type="text" className={`${control} px-2 py-1.5`} />
+      : <textarea {...props} rows={2} className={`${control} min-h-16 p-2 resize-y`} />}
+  </div>;
+}
+
+function Feedback({ value }) {
+  if (!value) return null;
+  return <p role={value.error ? 'alert' : 'status'}
+    className={`mt-3 text-sm ${value.error ? 'text-red-700 dark:text-red-300' : 'text-green-700 dark:text-green-300'}`}>
+    {value.message}
+  </p>;
+}
+
+export default function RecordDetail({ api, id, navigation, captureWarning, listTitle, onBack }) {
+  const [record, setRecord] = useState(null);
+  const [content, setContent] = useState(null);
+  const [classification, setClassification] = useState(null);
+  const [taxonomyVersion, setTaxonomyVersion] = useState(0);
+  const [pending, setPending] = useState(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [conflict, setConflict] = useState(false);
+  const [feedback, setFeedback] = useState(null);
+  const request = useRef(null);
+  const conflictHeading = useRef(null);
+  const contentDirty = record && JSON.stringify(content) !== JSON.stringify(contentOf(record));
+  const classificationDirty = record && JSON.stringify(classification) !== JSON.stringify(classificationOf(record));
+  const dirty = contentDirty || classificationDirty;
+  const busy = pending !== null;
+
+  const perform = useCallback(async (action, callback) => {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setPending(action);
+    setFeedback(null);
+    try {
+      return await callback(controller.signal);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (action === 'load') {
+        setLoadFailed(true);
+      } else if (error?.code === 'P0001' && error.message === 'Record revision conflict') {
+        setConflict(true);
+      } else {
+        const message = action === 'label'
+          ? error?.code === '23505'
+            ? 'A label with that name already exists. Reload the record to refresh the list of labels.'
+            : 'Couldn’t create the label. Try again.'
+          : 'Couldn’t confirm the save. Your edits are still here. Try saving again.';
+        setFeedback({ section: action === 'content' ? 'content' : 'classification', error: true, message });
+      }
+    } finally {
+      if (request.current === controller) request.current = null;
+      if (!controller.signal.aborted) setPending(null);
+    }
+  }, []);
+
+  const load = useCallback(() => perform('load', async signal => {
+    setLoadFailed(false);
+    const next = await api.detail(id, signal);
+    if (signal.aborted) return;
+    setRecord(next);
+    setContent(contentOf(next));
+    setClassification(classificationOf(next));
+    setTaxonomyVersion(value => value + 1);
+    setConflict(false);
+  }), [api, id, perform]);
+
+  useEffect(() => {
+    void load();
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [load]);
+
+  useEffect(() => {
+    if (conflict) conflictHeading.current?.focus();
+  }, [conflict]);
+
+  useEffect(() => {
+    if (!dirty && !busy) return;
+    const warn = event => { event.preventDefault(); event.returnValue = true; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty, busy]);
+
+  function save(section) {
+    if (conflict || (section === 'content' ? !contentDirty : !classificationDirty)) return;
+    return perform(section, async signal => {
+      const next = section === 'content'
+        ? await api.edit(record, content, signal)
+        : await api.classify(record, classification, signal);
+      if (signal.aborted) return;
+      setRecord(next);
+      if (section === 'content') setContent(contentOf(next));
+      else setClassification(classificationOf(next));
+      const message = record.workflow === 'inbox' && next.workflow === 'analysing'
+        ? 'Draft saved. Find this record in All Records.'
+        : section === 'content' ? 'Draft saved.' : 'Classification saved.';
+      setFeedback({ section, message });
+    });
+  }
+
+  const writing = busy && pending !== 'load';
+  const leaveMessage = dirty && captureWarning
+    ? 'Discard the unsaved capture and record changes and leave Mistake Book?'
+    : dirty ? discardMessage : captureWarning;
+
+  return <WorkspaceLayout navigation={navigation} busy={writing} bookPage="Record Detail" leaveMessage={leaveMessage}>
+    <main className="h-full overflow-y-auto bg-gray-50 dark:bg-gray-900">
+      <div className="mx-auto max-w-6xl px-4 sm:px-6 py-4 sm:py-5">
+        <button type="button" className="underline underline-offset-4 text-sm disabled:opacity-50"
+          autoFocus disabled={writing} onClick={() => { if (!dirty || window.confirm(discardMessage)) onBack(); }}>
+          Back to {listTitle}
+        </button>
+        <header className="my-3 flex flex-wrap items-center gap-3">
+          <h1 className="text-xl font-semibold">Record Detail</h1>
+          {record && <span className="rounded-md bg-blue-50 dark:bg-gray-800 px-2 py-1 text-xs capitalize">{record.workflow}</span>}
+        </header>
+
+        {(conflict || loadFailed) && <div className={`${panel} mb-4`}>
+          {conflict && <p ref={conflictHeading} tabIndex={-1} role="alert">
+            This record changed since you opened it. Your edits are still below. Copy any changes you want to keep, then reload the saved version.
+          </p>}
+          {loadFailed && <p role="alert">Couldn’t load the saved record. It may no longer be available.</p>}
+          <button type="button" className="mt-2 underline disabled:opacity-50" disabled={busy}
+            onClick={() => { if (!dirty || window.confirm(discardMessage)) void load(); }}>
+            Reload saved version
+          </button>
+        </div>}
+
+        {!record && !loadFailed && <p role="status">Loading record…</p>}
+        {record && <div className="grid lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-start gap-4">
+          <div className="min-w-0 space-y-3 text-sm">
+            <section aria-labelledby="capture-evidence-title" className={panel}>
+              <h2 id="capture-evidence-title" className="font-semibold">Original capture</h2>
+              <time className="block text-xs mt-1 text-gray-600 dark:text-gray-400" dateTime={record.captured_at}>
+                {new Date(record.captured_at).toLocaleString()}
+              </time>
+              <p dir="auto" className="mt-2 max-h-24 overflow-y-auto text-sm whitespace-pre-wrap wrap-anywhere select-text">{record.captured_text}</p>
+            </section>
+            <section className={panel}>
+              <RecordClassification key={taxonomyVersion} api={api} draft={classification} setDraft={setClassification}
+                busy={busy} disabled={busy || conflict} canSave={classificationDirty} save={() => save('classification')}
+                createLabel={(name, subjectId) => perform('label', signal => api.createLabel(name, subjectId, signal))} />
+              <Feedback value={feedback?.section === 'classification' ? feedback : null} />
+            </section>
+          </div>
+
+          <div className="space-y-4 text-sm">
+            <section className={panel}>
+              <form onSubmit={event => { event.preventDefault(); void save('content'); }}>
+                <fieldset disabled={busy} className="space-y-3 min-w-0">
+                  <legend className="mb-3 font-semibold">Analysis draft</legend>
+                  {contentFields.map(field => {
+                    const [key] = field;
+                    return <DraftField key={key} field={field} value={content[key]} readOnly={conflict}
+                      onChange={event => setContent(previous => ({ ...previous, [key]: event.target.value }))} />;
+                  })}
+                  <button type="submit" className={primary} disabled={!contentDirty || conflict}>Save draft</button>
+                </fieldset>
+              </form>
+              <Feedback value={feedback?.section === 'content' ? feedback : null} />
+            </section>
+
+            <div className="flex flex-wrap items-center gap-3 px-1">
+              <button type="button" disabled className="rounded-md border border-gray-300 dark:border-gray-600 px-3 py-2 opacity-60"
+                aria-describedby="finish-requirement">Finish</button>
+              <p id="finish-requirement" className="text-gray-600 dark:text-gray-400">
+                A confirmed error occurrence is required to finish a record.
+              </p>
+            </div>
+          </div>
+        </div>}
+      </div>
+    </main>
+  </WorkspaceLayout>;
+}
