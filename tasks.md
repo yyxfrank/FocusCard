@@ -12,9 +12,8 @@
 Before each task, read:
 
 1.  `docs/mistake-book-technical-design.md`
-2.  `docs/decisions-mistake-book.md`
-3.  This `tasks.md`
-4.  `AGENTS.md` and relevant repository instructions
+2.  This `tasks.md`
+3.  `AGENTS.md` and relevant repository instructions
 
 Priority: confirmed product decisions (including the latest Decision Log
 entries) → approved Technical Design, updated to reflect those decisions
@@ -191,7 +190,9 @@ structured diagnosis, Patterns, AI and Review Engine.
 
 ### S1.3 --- Home Dashboard and post-login landing
 
-**Status: AWAITING USER VERIFICATION**
+**Status: DONE**
+
+The user confirmed manual acceptance. The S1.3 implementation is committed in `305b53f`.
 
 **Implementation note (2026-12-23).** Aligned Technical Design §4 with
 D39–D40. The enabled preview opens Home on ordinary sign-in and accepts
@@ -210,8 +211,7 @@ active review requires confirmation.
 **Home and Profile follow-up (D41).** Personal information stays visible
 above AI API, Mistake Profile and Flashcard Profile. Home has four
 actions. The review deck is independent of the editor draft. Mistake
-review remains disabled. No additional SQL is needed. The follow-ups
-await manual verification and the S1.3 commit.
+review remains disabled. No additional SQL is needed.
 
 **Local verification (2026-12-23).** Edge used local Vite and PGlite
 with simulated authentication and REST. No hosted database was tested.
@@ -284,7 +284,32 @@ and profile/settings redesign.
 
 ### S1.4 --- Record Detail and incomplete-record editing
 
-**Status: NOT STARTED**
+**Status: AWAITING USER VERIFICATION**
+
+**Implementation.** Inbox and a basic All Records list link to Record
+Detail. All Records shows active, published entries across workflows so
+drafts remain reachable after leaving Inbox. Save draft and Save
+classification use the existing revision-checked RPCs independently.
+Subject and topic creation uses the existing owned label tables. Conflict
+recovery offers explicit reload with a discard confirmation. Drafts
+remain available to copy before reloading. Finish remains disabled until
+confirmed occurrences can be added. This change uses the existing
+migrations.
+
+**Local verification.** `npm.cmd test` passed 79 tests.
+`npm.cmd --prefix focuscards-web run lint` and
+`npm.cmd --prefix focuscards-web run build` passed. The build reported the
+existing chunk size warning. `git diff --check` passed with Windows line
+ending notices. The Edge command below passed 24 tests using Vite and a
+disposable PGlite database with simulated auth and REST. Desktop and
+320-pixel layouts were inspected. All 72 temporary screenshots were
+removed. Hosted Supabase remains to be checked during manual acceptance.
+
+```powershell
+$env:NODE_PATH="$env:USERPROFILE\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\node_modules"
+$env:BROWSER_CHANNEL="msedge"
+node --test --test-concurrency=1 tests/browser/mistake-inbox.mjs tests/browser/mistake-dashboard.mjs tests/browser/mistake-detail.mjs
+```
 
 **Goal:** Let users reopen a captured mistake, add context gradually and
 save incomplete work without losing the original capture.
@@ -329,7 +354,7 @@ retrieve.
 -   Lock/process records in deterministic order and report updated,
     stale and failed records individually.
 -   Do not reveal whether a foreign/unknown ID belongs to another user.
--   Add All Records separately from Inbox.
+-   Extend the basic All Records list with archive access and search.
 -   Implement reversible archive/unarchive. Archive is not permanent
     deletion and must preserve evidence/history.
 -   Implement server-side search over available record fields: capture

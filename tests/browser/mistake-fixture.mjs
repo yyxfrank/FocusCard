@@ -85,8 +85,10 @@ export async function startApp(t, { enabled = true } = {}) {
       ] }] } });
     page.setDefaultTimeout(10000);
     const errors = [];
+    const expectedConflicts = new Set();
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => {
+      if (message.text().includes('status of 400') && expectedConflicts.delete(message.location().url)) return;
       if (message.type() === 'error') errors.push(message.text() + ' ' + message.location().url);
     });
     t.after(() => assert.deepEqual(errors, []));
@@ -106,11 +108,20 @@ export async function startApp(t, { enabled = true } = {}) {
       const current = [...accounts.values()].find(account => account.access_token === token);
       assert.ok(current, 'Expected an authenticated fixture session');
       if (url.pathname === '/auth/v1/user') return route.fulfill({ json: current.user });
-      const { rows } = await db.transaction(async tx => {
+      const result = await db.transaction(async tx => {
         await tx.exec('set local role authenticated');
         await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [current.user.id]);
         return execute(tx, url, request.postDataJSON());
+      }).catch(error => {
+        if (!error.code) throw error;
+        return { error };
       });
+      if (result.error) {
+        const { code, message } = result.error;
+        if (code === 'P0001' && message === 'Record revision conflict') expectedConflicts.add(request.url());
+        return route.fulfill({ status: 400, json: { code, message } });
+      }
+      const { rows } = result;
       if (rows[0] && Object.hasOwn(rows[0], 'scalar_result')) return route.fulfill({ json: rows[0].scalar_result });
       const single = request.headers().accept?.includes('object+json');
       const fields = url.searchParams.get('select')?.split(',');
@@ -162,18 +173,39 @@ function execute(tx, { pathname, searchParams: params }, body) {
       return tx.query('select mb_dashboard_counts() as scalar_result');
     case '/rest/v1/rpc/mb_create_record':
       return tx.query('select * from mb_create_record($1, $2)', [body.p_id, body.p_captured_text]);
+    case '/rest/v1/rpc/mb_save_record_draft':
+      return tx.query('select * from mb_save_record_draft($1, $2, $3, $4, $5, $6)', [
+        body.p_id, body.p_expected_revision, body.p_question_source,
+        body.p_question_md, body.p_original_reasoning_md, body.p_corrected_solution_md,
+      ]);
+    case '/rest/v1/rpc/mb_save_record_classification':
+      return tx.query('select * from mb_save_record_classification($1, $2, $3, $4, $5, $6, $7)', [
+        body.p_id, body.p_expected_revision, body.p_kind, body.p_initial_error_type,
+        body.p_subject_id, body.p_topic_id, body.p_tags,
+      ]);
+    case '/rest/v1/mb_subjects':
+      return body
+        ? tx.query('insert into mb_subjects(name) values ($1) returning *', [body.name])
+        : tx.query('select * from mb_subjects where user_id = $1 order by name, id', [params.get('user_id').slice(3)]);
+    case '/rest/v1/mb_topics':
+      return body
+        ? tx.query('insert into mb_topics(name, subject_id) values ($1, $2) returning *', [body.name, body.subject_id])
+        : tx.query('select * from mb_topics where user_id = $1 order by name, id', [params.get('user_id').slice(3)]);
     case '/rest/v1/mb_records': {
-      assert.equal(params.get('order'), 'captured_at.desc,id.desc');
       assert.equal(params.get('published_at'), 'not.is.null');
       assert.equal(params.get('archived_at'), 'is.null');
+      if (params.has('id')) return tx.query(`select * from mb_records
+        where id = $1 and user_id = $2 and published_at is not null and archived_at is null`,
+      [params.get('id').slice(3), params.get('user_id').slice(3)]);
+      assert.equal(params.get('order'), 'captured_at.desc,id.desc');
       const cursor = params.get('or')?.match(/^\(captured_at\.lt\.([^,]+),and\(captured_at\.eq\.\1,id\.lt\.([\da-f-]+)\)\)$/);
       if (params.has('or')) assert.ok(cursor, 'Invalid timestamp and ID cursor');
       return tx.query(`select *, count(*) over() as total from mb_records
-        where workflow = $1 and published_at is not null and archived_at is null
+        where ($1::text is null or workflow = $1) and published_at is not null and archived_at is null
         and ($5::uuid is null or user_id = $5)
         and ($2::timestamptz is null or (captured_at, id) < ($2, $3::uuid))
         order by captured_at desc, id desc limit $4`,
-      [params.get('workflow').slice(3), cursor?.[1] ?? null, cursor?.[2] ?? null,
+      [params.get('workflow')?.slice(3) ?? null, cursor?.[1] ?? null, cursor?.[2] ?? null,
         params.get('limit'), params.get('user_id')?.slice(3) ?? null]);
     }
     default: throw new Error('Unexpected request to ' + pathname);

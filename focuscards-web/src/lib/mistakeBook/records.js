@@ -1,6 +1,6 @@
 const pageSize = 50;
-const fields = 'id,user_id,captured_text,captured_at,created_at,workflow,published_at,archived_at';
-const detailFields = fields + ',revision,question_source,question_md,original_reasoning_md,corrected_solution_md,kind,initial_error_type,subject_id,topic_id,tags';
+const fields = 'id,user_id,captured_text,captured_at,created_at,workflow,published_at,archived_at,revision';
+const detailFields = fields + ',question_source,question_md,original_reasoning_md,corrected_solution_md,kind,initial_error_type,subject_id,topic_id,tags';
 
 function withTimeout(signal) {
   return AbortSignal.any ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : signal;
@@ -35,6 +35,15 @@ export function createMistakeRecordsApi(client, userId) {
       labels.push(...data);
       if (data.length < limit) return labels;
     }
+  }
+
+  async function runBatch(query, records, signal) {
+    const { data } = await run(query, signal);
+    if (!Array.isArray(data) || data.length !== records.length
+      || new Set(data.map(row => row.id)).size !== records.length
+      || data.some(row => !records.some(record => record.id === row.id)
+        || !['updated', 'stale', 'failed'].includes(row.status))) throw new Error('Invalid batch response');
+    return data;
   }
 
   return {
@@ -79,12 +88,46 @@ export function createMistakeRecordsApi(client, userId) {
 
     async detail(id, signal) {
       const query = client.from('mb_records').select(detailFields).eq('id', id).eq('user_id', userId)
-        .not('published_at', 'is', null).is('archived_at', null);
+        .not('published_at', 'is', null);
       const { data } = await run(query.abortSignal(withTimeout(signal)).maybeSingle(), signal);
       if (!data || data.id !== id || data.user_id !== userId || !Number.isInteger(data.revision)) {
         throw new Error('Record not found');
       }
       return data;
+    },
+
+    async search(view, filters, cursor, signal) {
+      const query = client.rpc('mb_search_records', {
+        p_archived: view === 'archive', p_text: filters.text ?? '',
+        p_from: filters.from ?? null, p_until: filters.until ?? null,
+        p_subjects: filters.subjects ?? [], p_topics: filters.topics ?? [], p_kinds: filters.kinds ?? [],
+        p_error_types: filters.errorTypes ?? [], p_tags: filters.tags ?? [],
+        p_before: cursor?.captured_at ?? null, p_before_id: cursor?.id ?? null,
+      }).abortSignal(withTimeout(signal));
+      const { data } = await run(query, signal);
+      if (!Array.isArray(data?.rows) || !Number.isSafeInteger(data.count)
+        || data.rows.some(row => row.user_id !== userId)) throw new Error('Invalid record search');
+      return data;
+    },
+
+    async batchClassify(records, changes, signal) {
+      const query = client.rpc('mb_batch_classify_records', {
+        p_records: records.map(({ id, revision }) => ({ id, revision })), p_changes: changes,
+      }).abortSignal(withTimeout(signal));
+      return runBatch(query, records, signal);
+    },
+
+    batchArchive(records, archived, signal) {
+      const query = client.rpc('mb_batch_set_record_archived', {
+        p_records: records.map(({ id, revision }) => ({ id, revision })), p_archived: archived,
+      }).abortSignal(withTimeout(signal));
+      return runBatch(query, records, signal);
+    },
+
+    archive(record, archived, signal) {
+      return readRecord(client.rpc('mb_set_record_archived', {
+        p_id: record.id, p_expected_revision: record.revision, p_archived: archived,
+      }), record.id, signal);
     },
 
     edit(record, draft, signal) {

@@ -68,12 +68,14 @@ export default function RecordDetail({ api, id, navigation, captureWarning, list
       } else if (error?.code === 'P0001' && error.message === 'Record revision conflict') {
         setConflict(true);
       } else {
-        const message = action === 'label'
+        const message = action === 'archive'
+          ? 'Couldn’t confirm this archive change. Reload the record or try again.'
+          : action === 'label'
           ? error?.code === '23505'
             ? 'A label with that name already exists. Reload the record to refresh the list of labels.'
             : 'Couldn’t create the label. Try again.'
           : 'Couldn’t confirm the save. Your edits are still here. Try saving again.';
-        setFeedback({ section: action === 'content' ? 'content' : 'classification', error: true, message });
+        setFeedback({ section: ['content', 'archive'].includes(action) ? 'content' : 'classification', error: true, message });
       }
     } finally {
       if (request.current === controller) request.current = null;
@@ -128,6 +130,16 @@ export default function RecordDetail({ api, id, navigation, captureWarning, list
     });
   }
 
+  function changeArchive() {
+    const archived = !record.archived_at;
+    return perform('archive', async signal => {
+      const next = await api.archive(record, archived, signal);
+      if (signal.aborted) return;
+      setRecord(next);
+      setFeedback({ section: 'content', message: archived ? 'Record archived.' : 'Record restored.' });
+    });
+  }
+
   const writing = busy && pending !== 'load';
   const leaveMessage = dirty && captureWarning
     ? 'Discard the unsaved capture and record changes and leave Mistake Book?'
@@ -142,7 +154,11 @@ export default function RecordDetail({ api, id, navigation, captureWarning, list
         </button>
         <header className="my-3 flex flex-wrap items-center gap-3">
           <h1 className="text-xl font-semibold">Record Detail</h1>
-          {record && <span className="rounded-md bg-blue-50 dark:bg-gray-800 px-2 py-1 text-xs capitalize">{record.workflow}</span>}
+          {record && <span className="rounded-md bg-blue-50 dark:bg-gray-800 px-2 py-1 text-xs capitalize">{record.archived_at ? 'Archived' : record.workflow}</span>}
+          {record && <button type="button" className="ml-auto text-sm underline disabled:opacity-50"
+            onClick={changeArchive} disabled={busy || conflict}>
+            {record.archived_at ? 'Restore record' : 'Archive record'}
+          </button>}
         </header>
 
         {(conflict || loadFailed) && <div className={`${panel} mb-4`}>

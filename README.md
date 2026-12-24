@@ -56,12 +56,14 @@ Direct links such as `/?view=mistake-book`, `/?view=cards` and `/?view=profile` 
 
 In Quick Capture, type or paste text, then click **Save to Inbox** or press **Ctrl+Enter** (**⌘+Enter** on Mac). If the save is unconfirmed, retry the unchanged text in the same workspace to reuse its record ID. Drafts stay in memory. Reopen Mistake Book to see saved records.
 
+Open a record from **Inbox** or **All Records** to view the original capture and save partial work. **Save draft** updates the note, question description, reasoning and source text. **Save classification** updates type, reason, subject, topic and tags independently. After saving original reasoning, find the record in **All Records**. If another tab saved a newer version, copy any local edits you want to keep before using **Reload saved version**.
+
 Run `npm test` at the repository root for database and regression checks. The separate browser checks use Playwright, a temporary PGlite database with the project migrations, simulated Supabase sessions and a local REST adapter. Each test suite saves temporary screenshots in its own `screenshots/playwright-*` folder. Teardown removes that run's screenshots on success or failure and reports the count. Existing screenshots stay untouched. With root and web dependencies installed, run these commands from the root.
 
 ```sh
 npm install --no-save playwright
 npx playwright install chromium
-node --test --test-concurrency=1 tests/browser/mistake-inbox.mjs tests/browser/mistake-dashboard.mjs
+node --test --test-concurrency=1 tests/browser/mistake-inbox.mjs tests/browser/mistake-dashboard.mjs tests/browser/mistake-detail.mjs
 ```
 
 To use an installed Edge or Chrome instead of downloading Chromium, set `BROWSER_CHANNEL` to `msedge` or `chrome` and skip the browser installation step.

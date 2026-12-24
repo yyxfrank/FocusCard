@@ -461,6 +461,64 @@ test('Mistake Book database foundation', async (t) => {
     assert.deepEqual(await read(retained.id), retained);
   });
 
+  await t.test('detail fields migrate historical records without backfilling or changing legacy RPCs', async () => {
+    await asUser(alice);
+    const original = await create(randomUUID(), 'Original prompt', 'Personal note');
+    const oldDraft = await edit(original.id, original.revision, {
+      note: 'Personal note', source: 'Quoted source\nwith a second line',
+    });
+    const oldCourse = await course((await year('2031')).id, 'Structures');
+    const legacy = await classify(original.id, oldDraft.revision, { reason: 'wrong_answer', course: oldCourse.id });
+
+    await db.exec('reset role; set role migrator');
+    await migrate(['202612240001_mistake_book_detail_fields']);
+    await db.exec('reset role');
+    await asUser(alice);
+    assert.deepEqual(await read(original.id), {
+      ...legacy, question_source: null, corrected_solution_md: null, initial_error_type: null,
+    });
+
+    const draft = (id, revision, source = 'Structures EP1 · Q3') =>
+      one('select * from public.mb_save_record_draft($1, $2, $3, $4, $5, $6)',
+        [id, revision, source, 'Statement', null, 'Correct solution']);
+    const classification = (id, revision, errorType) =>
+      one('select * from public.mb_save_record_classification($1, $2, $3, $4, $5, $6, $7)',
+        [id, revision, 'problem', errorType, null, null, ['  Sign ', 'sign']]);
+    await assert.rejects(draft(original.id, legacy.revision, 'Line one\nLine two'), { code: '23514' });
+    const saved = await draft(original.id, legacy.revision);
+    assert.equal(saved.revision, legacy.revision + 1);
+    assert.equal(saved.workflow, 'inbox');
+    assert.equal(saved.corrected_solution_md, 'Correct solution');
+    assert.equal(saved.original_reasoning_md, null);
+    await assert.rejects(classification(saved.id, saved.revision, 'wrong_answer'), { code: '23514' });
+    assert.deepEqual(await read(saved.id), saved);
+
+    const typed = await classification(saved.id, saved.revision, 'recall_failure');
+    assert.deepEqual(typed.tags, ['sign']);
+    assert.equal(typed.initial_error_type, 'recall_failure');
+    assert.equal(typed.workflow, 'inbox');
+    assert.equal(typed.revision, saved.revision + 1);
+    for (const key of ['note', 'source_text', 'capture_reason', 'course_id', 'captured_text']) {
+      assert.equal(typed[key], legacy[key], key);
+    }
+    await assert.rejects(draft(typed.id, saved.revision), /revision conflict/);
+    await assert.rejects(classification(typed.id, saved.revision, null), /revision conflict/);
+    await assert.rejects(db.query("update public.mb_records set question_source = 'direct' where id = $1", [typed.id]), { code: '42501' });
+
+    const editedByOldClient = await edit(typed.id, typed.revision, { note: 'Updated legacy note' });
+    const classifiedByOldClient = await classify(typed.id, editedByOldClient.revision, { reason: 'guess' });
+    assert.equal(classifiedByOldClient.question_source, typed.question_source);
+    assert.equal(classifiedByOldClient.corrected_solution_md, typed.corrected_solution_md);
+    assert.equal(classifiedByOldClient.initial_error_type, typed.initial_error_type);
+    await asUser(bob);
+    await assert.rejects(draft(typed.id, classifiedByOldClient.revision), /Record not found/);
+    await assert.rejects(classification(typed.id, classifiedByOldClient.revision, null), /Record not found/);
+    await asUser('');
+    await assert.rejects(draft(typed.id, classifiedByOldClient.revision), /Sign in/);
+    await db.exec('reset role; set role anon');
+    await assert.rejects(classification(typed.id, classifiedByOldClient.revision, null), { code: '42501' });
+  });
+
   await t.test('existing Flashcards schedules, quota, check-ins, owner visibility and legacy rows survive', async () => {
     await asUser(alice);
     assert.deepEqual(await flashcards(), before);

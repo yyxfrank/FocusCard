@@ -9,8 +9,10 @@ function failureMessage(error, fallback) {
   return fallback;
 }
 
-function useRecordList(api, view, visible) {
-  const [page, setPage] = useState({ rows: [], count: null, hasMore: false });
+const emptyPage = { rows: [], count: null, hasMore: false };
+
+function useRecordList(api, view, visible, filters) {
+  const [page, setPage] = useState(emptyPage);
   const [loading, setLoading] = useState(true);
   const [failure, setFailure] = useState(null);
   const request = useRef(null);
@@ -22,7 +24,9 @@ function useRecordList(api, view, visible) {
     setLoading(true);
     setFailure(null);
     try {
-      const next = await api.list(view, cursor, controller.signal);
+      const next = view === 'inbox'
+        ? await api.list(view, cursor, controller.signal)
+        : await api.search(view, filters, cursor, controller.signal);
       if (controller.signal.aborted) return;
       setPage(previous => cursor
         ? { ...previous, rows: [...previous.rows, ...next.rows], hasMore: next.hasMore }
@@ -35,11 +39,12 @@ function useRecordList(api, view, visible) {
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
-  }, [api, view]);
+  }, [api, view, filters]);
 
   useEffect(() => {
     if (!visible) return;
     const refresh = () => { void load(); };
+    setPage(emptyPage);
     refresh();
     window.addEventListener('focus', refresh);
     return () => {
@@ -49,6 +54,7 @@ function useRecordList(api, view, visible) {
   }, [load, visible]);
 
   function onSaved(record) {
+    if (view !== 'inbox') { void load(); return; }
     // Keep the acknowledged row visible even if the follow-up read fails.
     setPage(previous => {
       if (previous.rows.some(row => row.id === record.id)) return previous;
@@ -121,11 +127,12 @@ function useQuickCapture(api, { onSaved, refresh }) {
   };
 }
 
-export function useMistakeBook(userId, view, showingList) {
+export function useMistakeBook(userId, view, showingList, filters) {
   const api = useMemo(() => createMistakeRecordsApi(supabase, userId), [userId]);
   const inbox = useRecordList(api, 'inbox', showingList && view === 'inbox');
-  const all = useRecordList(api, 'all', showingList && view === 'all');
-  const list = view === 'inbox' ? inbox : all;
+  const all = useRecordList(api, 'all', showingList && view === 'all', filters);
+  const archive = useRecordList(api, 'archive', showingList && view === 'archive', filters);
+  const list = view === 'inbox' ? inbox : view === 'archive' ? archive : all;
   const capture = useQuickCapture(api, list);
   return { api, list, capture };
 }
