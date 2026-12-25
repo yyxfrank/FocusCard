@@ -132,9 +132,11 @@ from pg_trigger where tgrelid = 'storage.objects'::regclass
 - Drop the upload and finalization responses independently, then recover by
   file ID. Verify one ready object or a pending reservation if bytes never
   committed. Attempt known-key downloads as the owner, the other user, and
-  a signed-out client. Verify that pending and deleting objects are unreadable
-  and that list, signed URL, public URL, replace, copy and direct delete calls
-  cannot access the bucket.
+  a signed-out client. Verify that fresh metadata and download requests are
+  denied for pending and deleting objects. The deleting-state probes use a
+  unique `cacheNonce` and `cache: 'no-store'` and record `cf-cache-status`,
+  `Age`, and the request ID. Verify that list, signed URL, public URL, replace,
+  copy and direct delete calls cannot access the bucket.
 - Slow or interrupt an upload, call `mb_begin_file_delete`, and race a
   completion against tombstoning. Check that the exact key cannot reappear
   and that `mb_finish_file_delete` retains the charge whenever its Storage
@@ -193,6 +195,45 @@ rows. After configuration is approved and inserted, set
 `FOCUSCARD_STAGING_VERIFICATION=enabled`
 and pass the approved `FOCUSCARD_STAGING_QUOTA_BYTES` and
 `FOCUSCARD_STAGING_MAX_PENDING` to run the authenticated suite.
+
+### Download revocation after deletion begins
+
+The S2.1 requirement says deleting files are unreadable. For architecture
+review, treat this as denial of every new metadata or download request after
+`mb_begin_file_delete` commits, including replay of a previously downloaded URL
+with the same valid JWT. Bytes already delivered remain with the recipient.
+Confirm this interpretation before choosing the application download path.
+
+Supabase can serve a cached authenticated response to the same user until
+JWT expiry without reevaluating RLS. The nonce and `no-store` test a fresh
+request. The original-URL replay is an observation of cache behavior. It
+does not establish an immediate revocation guarantee.
+[Supabase authenticated CDN caching](https://supabase.com/docs/guides/storage/cdn/smart-cdn#authenticated-urls-and-cdn-caching)
+
+In the staging lifecycle run, the original PNG URL returned HTTP 200 with
+`cf-cache-status: HIT` after the transition. Fresh PNG and PDF downloads were
+denied with `BYPASS`, and both fresh metadata requests were denied with
+`DYNAMIC`. The four denials returned HTTP 400 with `NoSuchKey`. None of the
+five responses included `Age`.
+
+- **S3 with the user's session token.** Supabase documents S3 as uncached and
+  honors RLS with this authentication mode. It requires the legacy anon key
+  for S3 signing. The current guard excludes S3 `GetObject`
+  (`storage.s3.object.get`) and `HeadObject` (`storage.s3.object.info`). Any
+  approved design would need to keep ownership and `ready` checks for the
+  exact operations it uses.
+  [S3 session-token authentication](https://supabase.com/docs/guides/storage/s3/authentication#session-token) · [Storage operation names](https://github.com/supabase/storage/blob/v1.112.1/src/http/routes/operations.ts#L57)
+- **Edge Function download proxy.** Validate the caller and check the owned
+  `mb_files` row is still `ready` on each request, including range requests.
+  Stream a fresh upstream read and return `Cache-Control: private, no-store`.
+  Verify range behavior and the maximum allowed PDF size against the function's
+  runtime limits.
+  [Supabase cache guidance](https://supabase.com/kb/troubleshooting/storage-private-bucket-files-still-accessible-after-remove-access-or-logout) · [Edge Function limits](https://supabase.com/docs/guides/functions/limits)
+
+Either design would need to address replay through the existing REST endpoint.
+Adding a new download path alone leaves that endpoint's cached responses
+reachable. The acceptance test for strict revocation should replay the same
+URL with the same JWT after the deletion transition.
 
 ## Web AI assistant (bring your own API key)
 

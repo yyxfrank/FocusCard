@@ -1,0 +1,10 @@
+{
+  "name": "focuscard-staging-s3-revocation",
+  "private": true,
+  "scripts": {
+    "test": "node --test session-token.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1197.0"
+  }
+}

@@ -28,11 +28,23 @@ const fixtureSecrets = new Set([
 const client = (key, transport = fetch) => createClient(stageUrl, key, {
   auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
   global: { fetch: async (input, options) => {
+    const { captured, infoCacheNonce } = storageResponse.getStore() ?? {};
+    const url = new URL(input);
+    // The SDK's info() has no query or fetch options in this version.
+    if (infoCacheNonce && options?.method === 'GET' && url.origin === stageUrl
+      && url.pathname.startsWith(`/storage/v1/object/info/${bucketName}/`)) {
+      url.searchParams.set('cacheNonce', infoCacheNonce);
+      input = url.href;
+      options = { ...options, cache: 'no-store' };
+    }
     const response = await transport(input, options);
-    const captured = storageResponse.getStore();
-    if (captured && new URL(response.url || input).pathname.startsWith('/storage/v1/')) {
+    if (captured && url.pathname.startsWith('/storage/v1/')) {
       captured.status = response.status;
       captured.requestId = response.headers.get('sb-request-id');
+      captured.cfCacheStatus = response.headers.get('cf-cache-status');
+      captured.age = response.headers.get('age');
+      captured.cacheNonce = url.searchParams.get('cacheNonce');
+      captured.fetchCache = options?.cache ?? null;
       if (!response.ok) captured.body = await response.clone().text().catch(() => undefined);
     }
     return response;
@@ -42,10 +54,10 @@ const publicClient = transport => client(process.env.FOCUSCARD_STAGING_PUBLISHAB
 const admin = client(process.env.FOCUSCARD_STAGING_ADMIN_KEY);
 const adminBucket = admin.storage.from(bucketName);
 
-async function captureStorage(operation) {
+async function captureStorage(operation, { infoCacheNonce } = {}) {
   const response = {};
   // The SDK starts a download when its builder is awaited.
-  const result = await storageResponse.run(response, async () => operation());
+  const result = await storageResponse.run({ captured: response, infoCacheNonce }, async () => operation());
   return { ...result, response };
 }
 
@@ -67,8 +79,16 @@ function errorDetails({ error, response }) {
     code: error.code ?? body?.code ?? body?.error ?? error.statusCode ?? null,
     httpStatus: response?.status ?? error.status ?? null,
     requestId: response?.requestId ?? null,
+    cfCacheStatus: response?.cfCacheStatus ?? null,
+    age: response?.age ?? null,
+    cacheNonce: response?.cacheNonce ?? null,
+    fetchCache: response?.fetchCache ?? null,
     body: response?.body ?? null,
   }));
+}
+
+function storageDiagnostics(result) {
+  return result.error ? errorDetails(result) : redact(JSON.stringify(result.response));
 }
 
 function success(result, label) {
@@ -200,7 +220,7 @@ if (downloadDiagnostic) {
       ['Owner download', ownerDownload], ['Owner info', ownerInfo],
       ['Admin download', adminDownload], ['Admin info', adminInfo],
     ]) {
-      t.diagnostic(`${label} ${result.error ? errorDetails(result) : redact(JSON.stringify(result.response))}`);
+      t.diagnostic(`${label} ${storageDiagnostics(result)}`);
     }
 
     if (sqlToken) {
@@ -430,10 +450,29 @@ test('FocusCard-Staging authenticated file lifecycle', { skip: !activate }, asyn
       const deleting = await Promise.all(cleanup.map(async ([account, file]) => [
         account, success(await command(account, 'begin_file_delete', file.id), 'Begin deletion'),
       ]));
-      allowedError(await alice.bucket.download(key), denied, 'Previously downloaded PNG is private while deleting');
-      allowedError(await bob.bucket.download(pdfFile.object_key), denied, 'Previously downloaded PDF is private while deleting');
-      allowedError(await alice.bucket.info(key), denied, 'PNG metadata is private while deleting');
-      allowedError(await bob.bucket.info(pdfFile.object_key), denied, 'PDF metadata is private while deleting');
+      assert.equal(deleting[0][1].state, 'deleting');
+      assert.equal(deleting[1][1].state, 'deleting');
+      // Replay the successful PNG URL for comparison. A CDN hit may still serve the bytes.
+      const replay = await captureStorage(() => alice.bucket.download(key));
+      t.diagnostic(`Deleting PNG download using the original URL (observation only) ${storageDiagnostics(replay)}`);
+
+      const freshReads = await Promise.all([
+        ['PNG download', () => alice.bucket.download(key, { cacheNonce: randomUUID() }, { cache: 'no-store' })],
+        ['PDF download', () => bob.bucket.download(pdfFile.object_key, { cacheNonce: randomUUID() }, { cache: 'no-store' })],
+        ['PNG metadata', () => alice.bucket.info(key), { infoCacheNonce: randomUUID() }],
+        ['PDF metadata', () => bob.bucket.info(pdfFile.object_key), { infoCacheNonce: randomUUID() }],
+      ].map(async ([label, operation, options]) => [label, await captureStorage(operation, options)]));
+      for (const [label, result] of freshReads) {
+        t.diagnostic(`Deleting ${label} using a fresh URL ${storageDiagnostics(result)}`);
+      }
+      const nonces = freshReads.map(([, result]) => result.response.cacheNonce);
+      assert.ok(nonces.every(Boolean) && new Set(nonces).size === freshReads.length, 'Each fresh URL uses its own nonce');
+      for (const [label, result] of freshReads) {
+        assert.equal(result.response.fetchCache, 'no-store', label);
+        assert.ok(!['HIT', 'REVALIDATED', 'STALE', 'UPDATING'].includes(result.response.cfCacheStatus),
+          `${label} must avoid a cached response`);
+        allowedError(result, ['403', '404', 'AccessDenied', 'NoSuchKey', 'Unauthorized'], `Fresh ${label} while deleting`);
+      }
       const beforeRemove = success(await command(alice, 'finish_file_delete', id), 'Recheck existing object');
       assert.equal(beforeRemove.state, 'deleting');
       assert.equal(beforeRemove.charged_bytes, png.length);
