@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { request } from 'node:https';
 import { createRequire } from 'node:module';
 import { test } from 'node:test';
+import { png, smallPdfWithPadding } from '../local-storage/file-fixtures.mjs';
 
 const { createClient } = createRequire(new URL('../../focuscards-web/package.json', import.meta.url))('@supabase/supabase-js');
 const stageRef = 'tbyyaudfhsrsiqulzuvb';
 const stageUrl = `https://${stageRef}.supabase.co`;
 const bucketName = 'mistake-book';
 const bucketBytes = 30 * 1024 * 1024;
-const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j0XcAAAAASUVORK5CYII=', 'base64');
 const blob = new Blob([png], { type: 'image/png' });
 
 if (process.env.FOCUSCARD_HOSTED_TEST_PROJECT !== stageRef
@@ -18,19 +19,60 @@ if (process.env.FOCUSCARD_HOSTED_TEST_PROJECT !== stageRef
   throw new Error('Set the explicit staging ref and both staging keys in the test process environment.');
 }
 
+const storageResponse = new AsyncLocalStorage();
+const sqlToken = process.env.FOCUSCARD_STAGING_SQL_TOKEN;
+const fixtureSecrets = new Set([
+  process.env.FOCUSCARD_STAGING_PUBLISHABLE_KEY, process.env.FOCUSCARD_STAGING_ADMIN_KEY, sqlToken,
+].filter(Boolean));
+
 const client = (key, transport = fetch) => createClient(stageUrl, key, {
   auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
-  global: { fetch: transport },
+  global: { fetch: async (input, options) => {
+    const response = await transport(input, options);
+    const captured = storageResponse.getStore();
+    if (captured && new URL(response.url || input).pathname.startsWith('/storage/v1/')) {
+      captured.status = response.status;
+      captured.requestId = response.headers.get('sb-request-id');
+      if (!response.ok) captured.body = await response.clone().text().catch(() => undefined);
+    }
+    return response;
+  } },
 });
 const publicClient = transport => client(process.env.FOCUSCARD_STAGING_PUBLISHABLE_KEY, transport);
 const admin = client(process.env.FOCUSCARD_STAGING_ADMIN_KEY);
 const adminBucket = admin.storage.from(bucketName);
 
-function success(result, label) {
-  if (result.error) {
-    const { status, statusCode, code, name } = result.error;
-    assert.fail(`${label} failed (${status ?? statusCode ?? code ?? name ?? 'unknown error'})`);
+async function captureStorage(operation) {
+  const response = {};
+  // The SDK starts a download when its builder is awaited.
+  const result = await storageResponse.run(response, async () => operation());
+  return { ...result, response };
+}
+
+function redact(text) {
+  for (const secret of fixtureSecrets) {
+    for (const value of new Set([secret, encodeURIComponent(secret)])) {
+      text = text.replaceAll(value, '[redacted]');
+    }
   }
+  return text.replace(/\b(?:sb_(?:publishable|secret)_[\w-]+|eyJ[\w-]+\.[\w-]+\.[\w-]+)(?![\w-])/g, '[redacted]');
+}
+
+function errorDetails({ error, response }) {
+  let body;
+  try { body = JSON.parse(response?.body); } catch { /* Empty or non-JSON response. */ }
+  return redact(JSON.stringify({
+    name: error.name,
+    message: error.message,
+    code: error.code ?? body?.code ?? body?.error ?? error.statusCode ?? null,
+    httpStatus: response?.status ?? error.status ?? null,
+    requestId: response?.requestId ?? null,
+    body: response?.body ?? null,
+  }));
+}
+
+function success(result, label) {
+  if (result.error) assert.fail(`${label} failed ${errorDetails(result)}`);
   return result.data;
 }
 
@@ -40,7 +82,7 @@ function allowedError(result, expected, label) {
   assert.ok(expected.some(code => actual.includes(code)), `${label} returned ${actual.join('/')}`);
 }
 
-async function disposableAccounts(t) {
+async function disposableAccounts(t, labels = ['alice', 'bob']) {
   const users = [];
   const objectKeys = new Set();
   t.after(async () => {
@@ -48,7 +90,7 @@ async function disposableAccounts(t) {
       const keys = [...objectKeys];
       assert.ok(keys.every(key => users.some(user => key.startsWith(user.id + '/'))),
         'Only remove keys owned by this run’s disposable accounts');
-      success(await adminBucket.remove(keys), 'Remove exact fixture objects');
+      success(await captureStorage(() => adminBucket.remove(keys)), 'Remove exact fixture objects');
       for (const key of keys) {
         allowedError(await adminBucket.info(key), ['404', 'NoSuchKey'], 'Fixture object absence');
       }
@@ -56,10 +98,11 @@ async function disposableAccounts(t) {
     for (const { id } of users) success(await admin.auth.admin.deleteUser(id), 'Remove disposable account');
   });
 
-  for (const label of ['alice', 'bob']) {
+  for (const label of labels) {
     const email = `s21-${label}-${randomUUID()}@example.com`;
     const username = `s21_${label}_${randomBytes(8).toString('hex')}`;
     const password = randomBytes(24).toString('base64url') + '!Aa1';
+    fixtureSecrets.add(password);
     const { user } = success(await admin.auth.admin.createUser({
       email, password, email_confirm: true, user_metadata: { username },
       app_metadata: { focuscard_fixture: 's2.1-staging' },
@@ -77,6 +120,8 @@ async function disposableAccounts(t) {
     });
     const { session } = success(await account.client.auth.signInWithPassword({ email, password }), 'Sign in');
     assert.equal(session.user.id, user.id);
+    fixtureSecrets.add(session.access_token);
+    if (session.refresh_token) fixtureSecrets.add(session.refresh_token);
     account.token = session.access_token;
     account.bucket = account.client.storage.from(bucketName);
   }
@@ -95,27 +140,6 @@ function command(account, name, id) {
 
 function keyFor(account, id, extension = 'png') {
   return `${account.id}/${id}/original.${extension}`;
-}
-
-function smallPdfWithPadding() {
-  const stream = Buffer.alloc(7 * 1024 * 1024, 32);
-  const objects = [
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>',
-    `<< /Length ${stream.length} >>\nstream\n${stream.toString()}\nendstream`,
-  ];
-  let pdf = '%PDF-1.4\n';
-  const offsets = objects.map((content, index) => {
-    const offset = pdf.length;
-    pdf += `${index + 1} 0 obj\n${content}\nendobj\n`;
-    return offset;
-  });
-  const xref = pdf.length;
-  pdf += 'xref\n0 5\n0000000000 65535 f \n';
-  for (const offset of offsets) pdf += `${String(offset).padStart(10, '0')} 00000 n \n`;
-  return new Blob([`${pdf}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`],
-    { type: 'application/pdf' });
 }
 
 function startSlowUpload(account, key) {
@@ -151,13 +175,80 @@ function startSlowUpload(account, key) {
 }
 
 const activate = process.env.FOCUSCARD_STAGING_VERIFICATION === 'enabled';
+const downloadDiagnostic = process.env.FOCUSCARD_STAGING_VERIFICATION === 'download-diagnostic';
 
-test('FocusCard-Staging file verification before activation', { skip: activate }, async t => {
+if (downloadDiagnostic) {
+  test('FocusCard-Staging owner and admin download diagnostic', async t => {
+    const { alice: owner, objectKeys } = await disposableAccounts(t, ['alice']);
+    const id = randomUUID();
+    const key = keyFor(owner, id);
+    objectKeys.add(key);
+
+    const reserved = success(await reserve(owner, id), 'Reserve diagnostic image');
+    assert.equal(reserved.object_key, key);
+    success(await captureStorage(() => owner.bucket.upload(key, blob, { upsert: false })), 'Upload diagnostic image');
+    const ready = success(await command(owner, 'finalize_file', id), 'Finalize diagnostic image');
+    assert.equal(ready.state, 'ready');
+    assert.equal(ready.charged_bytes, png.length);
+    t.diagnostic(`Fixture ${key}`);
+
+    const ownerDownload = await captureStorage(() => owner.bucket.download(key));
+    const ownerInfo = await captureStorage(() => owner.bucket.info(key));
+    const adminDownload = await captureStorage(() => adminBucket.download(key));
+    const adminInfo = await captureStorage(() => adminBucket.info(key));
+    for (const [label, result] of [
+      ['Owner download', ownerDownload], ['Owner info', ownerInfo],
+      ['Admin download', adminDownload], ['Admin info', adminInfo],
+    ]) {
+      t.diagnostic(`${label} ${result.error ? errorDetails(result) : redact(JSON.stringify(result.response))}`);
+    }
+
+    if (sqlToken) {
+      const response = await fetch(`https://api.supabase.com/v1/projects/${stageRef}/database/query/read-only`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${sqlToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query: `select
+            (select jsonb_build_object('bucket_id', o.bucket_id, 'name', o.name,
+              'owner_id', o.owner_id, 'metadata', o.metadata)
+             from storage.objects o where o.bucket_id = 'mistake-book' and o.name = $1) as object,
+            (select jsonb_build_object('user_id', f.user_id, 'id', f.id, 'object_key', f.object_key,
+              'state', f.state, 'expected_bytes', f.expected_bytes, 'charged_bytes', f.charged_bytes)
+             from public.mb_files f where f.user_id = $2::uuid and f.id = $3::uuid) as file`,
+          parameters: [key, owner.id, id],
+        }),
+        signal: AbortSignal.timeout(20_000),
+      });
+      const body = await response.text();
+      assert.ok(response.ok, `Read-only fixture query failed (${response.status}) ${redact(body)}`);
+      t.diagnostic(`Database rows ${redact(body)}`);
+      const [{ object, file }] = JSON.parse(body);
+      assert.ok(object && file, 'Both fixture rows must exist');
+      assert.equal(object.owner_id, owner.id);
+      assert.equal(object.name, file.object_key);
+      assert.equal(file.state, 'ready');
+      assert.equal(Number(file.expected_bytes), png.length);
+      assert.equal(Number(file.charged_bytes), png.length);
+      assert.equal(object.metadata.size, png.length);
+      assert.equal(object.metadata.mimetype, blob.type);
+      assert.equal(object.metadata.contentEncoding ?? 'identity', 'identity');
+    }
+
+    const downloaded = success(ownerDownload, 'Owner download');
+    assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), png);
+    const adminDownloaded = success(adminDownload, 'Admin download');
+    assert.deepEqual(Buffer.from(await adminDownloaded.arrayBuffer()), png);
+    success(ownerInfo, 'Owner info');
+    success(adminInfo, 'Admin info');
+  });
+}
+
+test('FocusCard-Staging file verification before activation', { skip: activate || downloadDiagnostic }, async t => {
   const { alice, bob, objectKeys } = await disposableAccounts(t);
   const anonymous = { client: publicClient() };
   const id = randomUUID();
   const key = keyFor(alice, id);
-  const bucket = success(await admin.storage.getBucket(bucketName), 'Read staging bucket');
+  const bucket = success(await captureStorage(() => admin.storage.getBucket(bucketName)), 'Read staging bucket');
   assert.equal(bucket.public, false);
   assert.equal(Number(bucket.file_size_limit), bucketBytes);
 
@@ -250,13 +341,17 @@ test('FocusCard-Staging authenticated file lifecycle', { skip: !activate }, asyn
     const upload = await alice.bucket.upload(key, blob, { upsert: false });
     assert.ok(upload.error && alice.dropReply === null, 'Lose the successful JWT upload response');
     allowedError(await alice.bucket.download(key), denied, 'Pending object is private');
+    allowedError(await alice.bucket.info(key), denied, 'Pending object metadata is private');
     alice.dropReply = (url, method) => method === 'POST' && url.includes('/rpc/mb_finalize_file');
     const finalized = await command(alice, 'finalize_file', id);
     assert.ok(finalized.error && alice.dropReply === null, 'Lose the successful finalization response');
     image = success(await command(alice, 'finalize_file', id), 'Replayed finalization');
     assert.equal(image.state, 'ready');
     assert.equal(image.charged_bytes, png.length);
-    const download = success(await alice.bucket.download(key), 'Owner download');
+    const info = success(await captureStorage(() => alice.bucket.info(key)), 'Owner PNG metadata');
+    assert.equal(info.size, png.length);
+    assert.equal(info.contentType, blob.type);
+    const download = success(await captureStorage(() => alice.bucket.download(key)), 'Owner download');
     assert.deepEqual(Buffer.from(await download.arrayBuffer()), png);
   });
 
@@ -264,8 +359,9 @@ test('FocusCard-Staging authenticated file lifecycle', { skip: !activate }, asyn
     assert.ok(image, 'A ready fixture is required for policy tests');
     for (const bucket of [bob.bucket, anonBucket]) {
       allowedError(await bucket.download(key), denied, 'Non-owner download');
+      allowedError(await bucket.info(key), denied, 'Non-owner metadata');
     }
-    assert.deepEqual(success(await alice.bucket.list(alice.id), 'Owner Storage list'), []);
+    assert.deepEqual(success(await captureStorage(() => alice.bucket.list(alice.id)), 'Owner Storage list'), []);
     allowedError(await alice.bucket.createSignedUrl(key, 60), denied, 'Signed download URL');
     allowedError(await alice.bucket.createSignedUploadUrl(key), denied, 'Signed upload URL');
     const publicUrl = alice.bucket.getPublicUrl(key).data.publicUrl;
@@ -279,7 +375,8 @@ test('FocusCard-Staging authenticated file lifecycle', { skip: !activate }, asyn
     const directDelete = await alice.bucket.remove([key]);
     if (directDelete.error) allowedError(directDelete, denied, 'Direct delete');
     else assert.deepEqual(directDelete.data, []);
-    success(await alice.bucket.download(key), 'Object after direct delete attempt');
+    const download = success(await captureStorage(() => alice.bucket.download(key)), 'Object after direct delete attempt');
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()), png);
   });
 
   await t.test('concurrent reservations fit byte quota and open holds across two sessions', async () => {
@@ -303,15 +400,20 @@ test('FocusCard-Staging authenticated file lifecycle', { skip: !activate }, asyn
 
   await t.test('standard upload and finalize a PDF above 6 MiB', async () => {
     const pdf = smallPdfWithPadding();
+    assert.ok(pdf.size > 6 * 1024 * 1024);
     const pdfId = randomUUID();
     const pdfKey = keyFor(bob, pdfId, 'pdf');
     objectKeys.add(pdfKey);
     success(await reserve(bob, pdfId, { type: pdf.type, size: pdf.size, purpose: 'library_document' }), 'Reserve PDF');
-    success(await bob.bucket.upload(pdfKey, pdf, { upsert: false }), 'Standard PDF upload');
+    success(await captureStorage(() => bob.bucket.upload(pdfKey, pdf, { upsert: false })), 'Standard PDF upload');
     pdfFile = success(await command(bob, 'finalize_file', pdfId), 'Finalize PDF');
     assert.equal(pdfFile.charged_bytes, pdf.size);
-    const stored = success(await bob.bucket.download(pdfKey), 'Download PDF');
-    assert.equal(stored.size, pdf.size);
+    const info = success(await captureStorage(() => bob.bucket.info(pdfKey)), 'Owner PDF metadata');
+    assert.equal(info.size, pdf.size);
+    assert.equal(info.contentType, pdf.type);
+    const stored = success(await captureStorage(() => bob.bucket.download(pdfKey)), 'Download PDF');
+    assert.ok(Buffer.from(await stored.arrayBuffer()).equals(Buffer.from(await pdf.arrayBuffer())),
+      'Downloaded PDF bytes must match the upload');
   });
 
   await t.test('rejects a late upload, recovers a lost deletion reply and releases quota after absence', async () => {
@@ -328,7 +430,10 @@ test('FocusCard-Staging authenticated file lifecycle', { skip: !activate }, asyn
       const deleting = await Promise.all(cleanup.map(async ([account, file]) => [
         account, success(await command(account, 'begin_file_delete', file.id), 'Begin deletion'),
       ]));
-      allowedError(await alice.bucket.download(key), denied, 'Deleting object visibility');
+      allowedError(await alice.bucket.download(key), denied, 'Previously downloaded PNG is private while deleting');
+      allowedError(await bob.bucket.download(pdfFile.object_key), denied, 'Previously downloaded PDF is private while deleting');
+      allowedError(await alice.bucket.info(key), denied, 'PNG metadata is private while deleting');
+      allowedError(await bob.bucket.info(pdfFile.object_key), denied, 'PDF metadata is private while deleting');
       const beforeRemove = success(await command(alice, 'finish_file_delete', id), 'Recheck existing object');
       assert.equal(beforeRemove.state, 'deleting');
       assert.equal(beforeRemove.charged_bytes, png.length);

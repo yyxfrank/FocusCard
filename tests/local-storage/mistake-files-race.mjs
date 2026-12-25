@@ -3,10 +3,14 @@ import { execFile, spawn } from 'node:child_process';
 import { createHmac, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { readFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import { createInterface } from 'node:readline';
 import { test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { promisify } from 'node:util';
+import { png, smallPdfWithPadding } from './file-fixtures.mjs';
+
+const { StorageClient } = createRequire(new URL('../../focuscards-web/package.json', import.meta.url))('@supabase/storage-js');
 
 const database = new URL(process.env.FOCUSCARD_STORAGE_TEST_DB ?? '');
 const storage = new URL(process.env.FOCUSCARD_STORAGE_TEST_URL ?? '');
@@ -21,15 +25,15 @@ const cli = ['--no-psqlrc', '--quiet', '--tuples-only', '--no-align', '-v', 'ON_
 const exec = promisify(execFile);
 const sql = async statement => (await exec(psql, [...cli, '-c', statement], { timeout: 20_000 })).stdout.trim();
 const owner = randomUUID();
+const foreignUser = randomUUID();
 const bucket = 'mistake-book';
-const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j0XcAAAAASUVORK5CYII=', 'base64');
-const limit = 1024 * 1024;
+const limit = 8 * 1024 * 1024;
 
-function jwt(role) {
+function jwt(role, user = owner) {
   const encode = value => Buffer.from(JSON.stringify(value)).toString('base64url');
   const input = [
     encode({ alg: 'HS256', typ: 'JWT' }),
-    encode({ role, sub: owner, iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 600 }),
+    encode({ role, sub: user ?? undefined, iat: Math.floor(Date.now() / 1000), exp: Math.floor(Date.now() / 1000) + 600 }),
   ].join('.');
   return input + '.' + createHmac('sha256', secret).update(input).digest('base64url');
 }
@@ -119,7 +123,7 @@ async function blockedBy(pid) {
   assert.fail(`No concurrent database session blocked by PID ${pid}`);
 }
 
-test('Storage HTTP metadata commits synchronize with the deletion RPC', async t => {
+test('Mistake Book Storage HTTP lifecycle', async t => {
   assert.equal(await sql("select to_regclass('public.mb_files') is null and not exists (select 1 from storage.objects)"),
     't', 'Use a fresh database with Storage initialized');
   await sql(`create schema if not exists auth;
@@ -129,10 +133,11 @@ test('Storage HTTP metadata commits synchronize with the deletion RPC', async t 
         nullif(current_setting('request.jwt.claims', true), '')::jsonb->>'sub')::uuid
     $$;
     grant usage on schema auth to authenticated, anon;
-    insert into auth.users values ('${owner}');`);
+    insert into auth.users values ('${owner}'), ('${foreignUser}');`);
   const migrations = new URL('../../supabase/migrations/', import.meta.url);
   for (const id of ['202612230001_mistake_book_foundation', '202612230002_mistake_book_record_commands',
-    '202612250001_mistake_book_private_files', '202612250002_mistake_book_file_write_lock']) {
+    '202612250001_mistake_book_private_files', '202612250002_mistake_book_file_write_lock',
+    '202612250003_mistake_book_file_read_operations']) {
     await sql(await readFile(new URL(id + '.sql', migrations), 'utf8'));
   }
 
@@ -270,5 +275,52 @@ test('Storage HTTP metadata commits synchronize with the deletion RPC', async t 
     await expectStatus(await removeObject(file), 200);
     // The caller likewise recovers by re-running finalization after the delete reply is lost.
     assert.equal((await command('finish_file_delete', `'${file.id}'`)).state, 'deleted');
+  });
+
+  await t.test('the owner can read ready PNG and PDF bytes and metadata through the Storage SDK', async () => {
+    const ownerBucket = new StorageClient(storage.origin, { Authorization: `Bearer ${jwt('authenticated')}` }).from(bucket);
+    const foreignBucket = new StorageClient(storage.origin,
+      { Authorization: `Bearer ${jwt('authenticated', foreignUser)}` }).from(bucket);
+    const signedOutBucket = new StorageClient(storage.origin,
+      { Authorization: `Bearer ${jwt('anon', null)}` }).from(bucket);
+    const pdf = smallPdfWithPadding();
+    assert.ok(pdf.size > 6 * 1024 * 1024);
+
+    for (const [purpose, blob] of [['record_image', new Blob([png], { type: 'image/png' })], ['library_document', pdf]]) {
+      const id = `'${randomUUID()}'`;
+      const { object_key: key } = await command('reserve_file', `${id}, '${purpose}', '${blob.type}', ${blob.size}`);
+      assert.ifError((await ownerBucket.upload(key, blob, { upsert: false })).error);
+      assert.ok((await ownerBucket.info(key)).error, 'Pending metadata is private');
+      assert.ok((await ownerBucket.download(key)).error, 'Pending bytes are private');
+      const ready = await command('finalize_file', id);
+      assert.equal(ready.state, 'ready');
+      assert.equal(ready.charged_bytes, blob.size);
+
+      const info = await ownerBucket.info(key);
+      assert.ifError(info.error);
+      assert.equal(info.data.size, blob.size);
+      assert.equal(info.data.contentType, blob.type);
+      for (const otherBucket of [foreignBucket, signedOutBucket]) {
+        assert.ok((await otherBucket.info(key)).error, 'Only the owner can read metadata');
+        assert.ok((await otherBucket.download(key)).error, 'Only the owner can download bytes');
+      }
+      const listing = await ownerBucket.list(owner);
+      assert.ifError(listing.error);
+      assert.deepEqual(listing.data, []);
+      assert.ok((await ownerBucket.createSignedUrl(key, 60)).error, 'Download signing is denied');
+
+      const directDelete = await ownerBucket.remove([key]);
+      if (!directDelete.error) assert.deepEqual(directDelete.data, []);
+      const downloaded = await ownerBucket.download(key);
+      assert.ifError(downloaded.error);
+      assert.ok(Buffer.from(await downloaded.data.arrayBuffer()).equals(Buffer.from(await blob.arrayBuffer())),
+        'Owner download after the denied direct delete must match the upload exactly');
+
+      assert.equal((await command('begin_file_delete', id)).state, 'deleting');
+      assert.ok((await ownerBucket.info(key)).error, 'Deleting metadata is private');
+      assert.ok((await ownerBucket.download(key)).error, 'Previously downloaded bytes are private while deleting');
+      assert.ifError((await ownerBucket.remove([key])).error);
+      assert.equal((await command('finish_file_delete', id)).state, 'deleted');
+    }
   });
 });

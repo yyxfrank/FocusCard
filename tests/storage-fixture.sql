@@ -19,7 +19,18 @@ create table storage.objects (
 );
 create function storage.allow_only_operation(expected text)
 returns boolean language sql stable as $$
-  select coalesce(current_setting('storage.test_operation', true) = expected, false)
+  select coalesce(
+    regexp_replace(current_setting('storage.test_operation', true), '^storage[.]', '') =
+      nullif(regexp_replace(expected, '^storage[.]', ''), ''),
+    false
+  )
+$$;
+create function storage.allow_any_operation(expected text[])
+returns boolean language sql stable as $$
+  select exists (
+    select 1 from unnest(expected) as operation(name)
+    where storage.allow_only_operation(operation.name)
+  )
 $$;
 grant usage on schema storage to anon, authenticated;
 grant select, insert, update, delete on storage.buckets, storage.objects to anon, authenticated;
