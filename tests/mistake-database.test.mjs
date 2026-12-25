@@ -519,6 +519,125 @@ test('Mistake Book database foundation', async (t) => {
     await assert.rejects(classification(typed.id, classifiedByOldClient.revision, null), { code: '42501' });
   });
 
+  await t.test('organization keeps batches revision-checked, search literal and archives reversible', async () => {
+    await db.exec('reset role; set role migrator');
+    await migrate(['202612240002_mistake_book_organization']);
+    await db.exec('reset role');
+    await asUser(bob);
+    const foreign = await create(randomUUID(), '仅审题 %_literal Bob');
+    await asUser(alice);
+    const s = await subject('结构力学');
+    const topicRow = await topic(s.id, 'Bending');
+    const first = await create(randomUUID(), '仅审题 %_LITERAL A', 'Historic note');
+    const tagged = await classify(first.id, 1, { subject: s.id, topic: topicRow.id, tags: ['beam'] });
+    const second = await create(randomUUID(), '仅审题 %_literal B');
+    const unrelated = await create(randomUUID(), '仅审题 XYliteral');
+    const batch = (records, changes) => one('select mb_batch_classify_records($1,$2) as result', [
+      JSON.stringify(records.map(({ id, revision }) => ({ id, revision }))), JSON.stringify(changes),
+    ]).then(row => row.result);
+    const search = ({ str = '%_literal', subjects = [], kinds = [], tags = [], before = null, archived = false,
+      observed = false, from = null, until = null } = {}) =>
+      one('select mb_search_records($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) as page',
+        [archived, str, from, until, observed, subjects, [], kinds, [], tags, before?.captured_at ?? null, before?.id ?? null])
+        .then(row => row.page);
+    const snapshot = await read(tagged.id);
+    for (const unavailable of [foreign.id, randomUUID()]) {
+      await assert.rejects(batch([tagged, { id: unavailable, revision: 1 }], { kind: 'concept' }), /Some records are unavailable/);
+      assert.deepEqual(await read(tagged.id), snapshot);
+    }
+    await assert.rejects(batch([tagged, tagged], { tags: null }), /Invalid selection/);
+    await assert.rejects(batch(Array(51).fill(tagged), { tags: null }), /Select 1 to 50/);
+    await assert.rejects(batch([tagged], { source_text: null }), /Invalid classification changes/);
+    assert.deepEqual(await batch([tagged, { ...second, revision: 2 }], { kind: 'problem' }),
+      [{ id: tagged.id, status: 'updated' }, { id: second.id, status: 'stale' }].sort((a, b) => a.id.localeCompare(b.id)));
+    const updated = await read(tagged.id);
+    assert.equal(updated.revision, tagged.revision + 1);
+    assert.equal(updated.topic_id, topicRow.id);
+    assert.equal(updated.note, 'Historic note');
+    assert.deepEqual(updated.tags, ['beam']);
+    assert.equal((await read(unrelated.id)).kind, null);
+    assert.equal((await search()).count, 2);
+    assert.equal((await search({ str: '仅审题', subjects: [s.id], kinds: ['problem', 'concept'], tags: ['beam', 'missing'] })).count, 1);
+    assert.equal((await search({ from: '2100-01-01' })).count, 0);
+    assert.equal((await search({ from: '2000-01-01', observed: true })).count, 0);
+    const failed = await batch([updated, second], { subject_id: null });
+    assert.equal(failed.find(row => row.id === updated.id).status, 'failed');
+    assert.equal(failed.find(row => row.id === second.id).status, 'updated');
+    assert.deepEqual(await read(updated.id), updated);
+    assert.equal((await batch([updated], { tags: null, subject_id: null, topic_id: null }))[0].status, 'updated');
+    const cleared = await read(updated.id);
+    assert.equal(cleared.subject_id, null);
+    assert.equal(cleared.topic_id, null);
+    assert.deepEqual(cleared.tags, []);
+    const hidden = await archive(cleared.id, cleared.revision, true);
+    assert.equal((await search()).count, 1);
+    assert.equal((await search({ archived: true })).rows[0].id, hidden.id);
+    const restored = await archive(hidden.id, hidden.revision, false);
+    assert.equal(restored.captured_text, first.captured_text);
+    assert.equal((await search({ archived: true })).count, 0);
+
+    await db.exec('reset role');
+    await db.query(`insert into mb_records(id, user_id, captured_text, published_at, captured_at)
+      select gen_random_uuid(), $1, 'same-page-token', now(), '2020-01-01 01:23:45.123456+00'
+      from generate_series(1, 55)`, [alice]);
+    await asUser(alice);
+    const page1 = await search({ str: 'same-page-token' });
+    const page2 = await search({ str: 'same-page-token', before: page1.rows.at(-1) });
+    assert.equal(page1.count, 55);
+    assert.equal(page2.count, 55);
+    assert.equal(page1.rows.length, 50);
+    assert.equal(page2.rows.length, 5);
+    assert.equal(page1.hasMore, true);
+    assert.equal(page2.hasMore, false);
+    assert.equal(new Set([...page1.rows, ...page2.rows].map(row => row.id)).size, 55);
+  });
+
+  await t.test('batch archive is owner-scoped and revision-checked, and both search signatures use captured dates', async () => {
+    await asUser(bob);
+    const foreign = await create(randomUUID(), 'Foreign batch');
+    await asUser(alice);
+    const first = await create(randomUUID(), 'Batch archive test A');
+    const second = await create(randomUUID(), 'Batch archive test B');
+    const initial = await edit(first.id, first.revision, { observed: '1998-05-02Z', reasoning: 'Analysis draft' });
+    await db.exec('reset role; set role migrator');
+    await migrate(['202612240003_mistake_book_batch_archive']);
+    await db.exec('reset role');
+    await asUser(alice);
+    const batch = (records, value) => one('select mb_batch_set_record_archived($1,$2) as result', [
+      JSON.stringify(records.map(({ id, revision }) => ({ id, revision }))), value,
+    ]).then(row => row.result);
+    for (const invalid of [foreign.id, randomUUID()]) {
+      await assert.rejects(batch([initial, { id: invalid, revision: 1 }], true), /Some records are unavailable/);
+      assert.deepEqual(await read(first.id), initial);
+    }
+    await assert.rejects(batch([initial, initial], true), /Invalid selection/);
+    await assert.rejects(batch(Array(51).fill(initial), true), /Select 1 to 50/);
+    await assert.rejects(batch([initial], null), /Archive choice required/);
+
+    const result = await batch([initial, { ...second, revision: second.revision + 1 }], true);
+    assert.equal(result.find(row => row.id === initial.id).status, 'updated');
+    assert.equal(result.find(row => row.id === second.id).status, 'stale');
+    const archived = await read(first.id);
+    assert.ok(archived.archived_at);
+    assert.equal(archived.revision, initial.revision + 1);
+    assert.deepEqual(await read(second.id), second);
+    const oldSearch = await one(`select mb_search_records(true, 'Batch archive test', '1998-05-02', '1998-05-03',
+      true, null, null, null, null, null, null, null) as page`);
+    assert.equal(oldSearch.page.count, 0);
+    const currentSearch = await one(`select mb_search_records(true, 'Batch archive test', '2000-01-01', null,
+      null, null, null, null, null, null, null) as page`);
+    assert.deepEqual(currentSearch.page.rows.map(row => row.id), [first.id]);
+    const done = await batch([archived], false);
+    assert.deepEqual(done, [{ id: first.id, status: 'updated' }]);
+    const restored = await read(first.id);
+    assert.equal(restored.archived_at, null);
+    assert.equal(restored.workflow, 'analysing');
+    assert.equal(restored.original_reasoning_md, initial.original_reasoning_md);
+    assert.equal(restored.observed_at.toISOString(), initial.observed_at.toISOString());
+    await db.exec('reset role; set role anon');
+    await assert.rejects(batch([restored], true), { code: '42501' });
+  });
+
   await t.test('existing Flashcards schedules, quota, check-ins, owner visibility and legacy rows survive', async () => {
     await asUser(alice);
     assert.deepEqual(await flashcards(), before);

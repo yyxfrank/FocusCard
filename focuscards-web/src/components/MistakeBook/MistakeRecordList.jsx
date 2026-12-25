@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react';
-import { BatchClassification, RecordSearch } from './RecordOrganization.jsx';
+import RecordClassification from './RecordClassification.jsx';
+import { RecordSearch } from './RecordOrganization.jsx';
 
 function useRecordLabels(api, enabled) {
   const [labels, setLabels] = useState(null);
@@ -54,12 +55,14 @@ export default function MistakeRecordList({ title, view, api, filters, onSearch,
   const [selected, setSelected] = useState(() => new Map());
   const [outcomes, setOutcomes] = useState([]);
   const [batchError, setBatchError] = useState('');
+  const [changes, setChanges] = useState({});
   const [saving, setSaving] = useState(false);
   const request = useRef(null);
-  const taxonomy = useRecordLabels(api, view !== 'inbox' || selecting);
+  const taxonomy = useRecordLabels(api, view !== 'inbox');
   useEffect(() => () => request.current?.abort(), []);
 
   function toggleRecord(record) {
+    if (selected.size === 1 && selected.has(record.id)) setChanges({});
     setSelected(previous => {
       const next = new Map(previous);
       if (next.has(record.id)) next.delete(record.id);
@@ -70,6 +73,7 @@ export default function MistakeRecordList({ title, view, api, filters, onSearch,
 
   function search(next) {
     setSelected(new Map());
+    setChanges({});
     setOutcomes([]);
     setBatchError('');
     onSearch(next);
@@ -92,6 +96,7 @@ export default function MistakeRecordList({ title, view, api, filters, onSearch,
       if (controller.signal.aborted) return;
       setOutcomes(results.map(result => ({ ...result, updatedLabel, text: selected.get(result.id).captured_text?.trim().slice(0, 80) || 'Record' })));
       setSelected(new Map());
+      setChanges({});
       void refresh();
     } catch (failure) {
       if (controller.signal.aborted) return;
@@ -99,7 +104,30 @@ export default function MistakeRecordList({ title, view, api, filters, onSearch,
         ? 'Some selected records are unavailable. Refresh the list and select them again.'
         : 'Batch save could not be confirmed. Refresh and check the records before trying again.');
       setSelected(new Map());
+      setChanges({});
       void refresh();
+    } finally {
+      request.current = null;
+      if (!controller.signal.aborted) { setSaving(false); onBatchBusy(false); }
+    }
+  }
+
+  async function createLabel(name, subjectId) {
+    if (request.current || busy) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setSaving(true);
+    onBatchBusy(true);
+    setBatchError('');
+    try {
+      const label = await api.createLabel(name, subjectId, controller.signal);
+      if (!controller.signal.aborted) {
+        if (view !== 'inbox') taxonomy.retry();
+        return label;
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) setBatchError(error.code === '23505'
+        ? 'A label with this name already exists.' : 'Couldn’t create the label. Try again.');
     } finally {
       request.current = null;
       if (!controller.signal.aborted) { setSaving(false); onBatchBusy(false); }
@@ -128,7 +156,7 @@ export default function MistakeRecordList({ title, view, api, filters, onSearch,
       {searchable && <RecordSearch filters={filters} onApply={search} taxonomy={taxonomy} disabled={locked} />}
       {rows.length > 0 && <div className="mb-3 flex items-center gap-3 text-sm">
         <button type="button" className="underline disabled:opacity-50" disabled={locked}
-          aria-pressed={selecting} onClick={() => { setSelecting(!selecting); setSelected(new Map()); }}>
+          aria-pressed={selecting} onClick={() => { setSelecting(!selecting); setSelected(new Map()); setChanges({}); }}>
           Select records
         </button>
         {selecting && <span>{selected.size} / 50 selected</span>}
@@ -142,8 +170,9 @@ export default function MistakeRecordList({ title, view, api, filters, onSearch,
           </button>
           <span>{view === 'archive' ? 'Return selected records to active lists.' : 'Move selected records to Archive.'}</span>
         </div>
-        <BatchClassification count={selected.size} taxonomy={taxonomy}
-          disabled={locked || loading} save={changes => save('classification', changes)} />
+        <RecordClassification api={api} batchCount={selected.size} changes={changes} setChanges={setChanges}
+          createLabel={createLabel} className="mb-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 text-sm"
+          disabled={locked || loading} save={patch => save('classification', patch)} />
       </>}
       {batchError && <p role="alert" className="mb-3 text-sm">{batchError}</p>}
       {outcomes.length > 0 && <div role="status" className="mb-3 rounded-lg border border-gray-200 dark:border-gray-700 p-3 text-sm">

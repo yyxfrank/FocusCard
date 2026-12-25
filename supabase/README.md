@@ -68,6 +68,132 @@ subset in a single statement. No content or other users' counts are returned.
 If the RPC is missing, Mistake Profile shows a retryable error. Home
 still works independently. The migration creates no new tables.
 
+## Mistake Book private files (Slice 2.1)
+
+The [private file migration](migrations/202612250001_mistake_book_private_files.sql)
+adds owner-scoped file reservations and Storage policies after the batch archive
+migration. The [write lock migration](migrations/202612250002_mistake_book_file_write_lock.sql)
+follows it and synchronizes upload commits with deletion. File reservations
+and uploads stay disabled until an operator configures the environment's file
+limits. The current web UI has no file picker.
+
+### Stage the bucket and limits
+
+1. In the staging dashboard, record the global per-object upload limit and
+   current project Storage usage and headroom. Separately choose a cumulative
+   per-user quota that can accommodate at least one full bucket-sized hold.
+   Record the Storage release and verify that buckets and objects use RLS.
+2. Create `mistake-book` through the dashboard or Storage API. Set it to
+   private with versioning disabled, set a measured per-object limit of at
+   most 30 MiB, and allow only `image/png`, `image/jpeg`, `image/webp` and
+   `application/pdf`. Keep the bucket limit at or below the project's upload
+   limit. The app also caps images at 10 MiB and PDFs at 30 MiB.
+3. Inspect the configuration, policies, grants, and object trigger with the
+   read-only checks below.
+4. After approval, set the single `mb_private.file_settings` row in staging.
+   Supply `quota_bytes` and `max_pending` (1–50). Use a separate verified
+   configuration for each deployment.
+   A pending file holds the entire bucket limit until Storage verifies its
+   exact byte count. The `deleting` state retains the existing charge.
+
+```sql
+select id, public, file_size_limit, allowed_mime_types,
+       to_jsonb(b)->>'versioning_status' as versioning_status
+from storage.buckets b where id = 'mistake-book';
+
+select c.relname, c.relrowsecurity
+from pg_class c join pg_namespace n on n.oid = c.relnamespace
+where n.nspname = 'storage' and c.relname in ('buckets', 'objects');
+
+select tablename, policyname, permissive, roles, cmd, qual, with_check
+from pg_policies where schemaname = 'storage' and tablename in ('buckets', 'objects');
+
+select table_name, grantee, privilege_type
+from information_schema.role_table_grants
+where table_schema = 'storage' and table_name in ('buckets', 'objects');
+
+select tgname, tgenabled, pg_get_triggerdef(oid)
+from pg_trigger where tgrelid = 'storage.objects'::regclass
+  and tgname = 'mb_lock_file_for_storage_write';
+```
+
+### Exercise the lifecycle on staging
+
+- With two separate signed-in clients, race enough reservations for one user
+  to exceed quota. The combined accepted holds must fit. Retry a reservation
+  with the same file UUID and again with changed size. Expect the first to
+  return the same row and the changed input to fail.
+- Upload using the user's JWT and standard non-upsert upload to the exact
+  returned key. Try a small raster image, an allowed PDF above 6 MiB if the
+  environment allows it, an over-limit file, and a nonmatching MIME or size.
+  Try both JWT-based standard and TUS routes. The current policies allow the
+  standard upload operation and must reject TUS. Keep TUS off until its
+  authorization, expiry, resume and deletion race are verified.
+- Drop the upload and finalization responses independently, then recover by
+  file ID. Verify one ready object or a pending reservation if bytes never
+  committed. Attempt known-key downloads as the owner, the other user, and
+  a signed-out client. Verify that pending and deleting objects are unreadable
+  and that list, signed URL, public URL, replace, copy and direct delete calls
+  cannot access the bucket.
+- Slow or interrupt an upload, call `mb_begin_file_delete`, and race a
+  completion against tombstoning. Check that the exact key cannot reappear
+  and that `mb_finish_file_delete` retains the charge whenever its Storage
+  row remains. Repeat with a lost delete response and a recoverable
+  transfer error. Compare Storage usage separately if the service queued
+  cleanup of uncommitted bytes.
+
+### Recover interrupted work
+
+Use the original file UUID. `mb_finalize_file` reads Storage metadata and
+returns `pending` if there is no object. A metadata mismatch retains the
+hold and needs inspection. Once `mb_begin_file_delete` commits, remove
+the exact key through the Storage API, then call `mb_finish_file_delete`.
+That RPC independently checks Storage metadata for absence before
+releasing quota. Use the same operations on retry.
+
+Uploads and deletion lock the same file row during their database
+transactions. The trigger runs on the final Storage metadata write.
+If the upload commits first, deletion sees the object and keeps the charge
+until Storage removes it. If deletion marks the file first, Storage rejects
+the metadata write. A transfer may still be unwinding in the backend.
+Supabase handles cleanup of uncommitted bytes. [Supabase upload FAQ](https://supabase.com/docs/guides/storage/uploads/faq)
+
+Operators can inspect expired pending files, deleting files,
+missing ready objects and orphan keys using an admin SQL
+session. Compare `public.mb_files.object_key` with `storage.objects.name`
+in the `mistake-book` bucket. Use the Storage API for cleanup and keep valid
+ready evidence. Before removing an Auth account, stop new uploads and
+complete the deletion lifecycle for its files. Treat Storage metadata
+as read-only.
+[Supabase Storage schema guidance](https://supabase.com/docs/guides/storage/schema/design)
+
+Run `node --test tests/mistake-files.test.mjs` for local SQL and client tests.
+The Storage fixture simulates metadata and operation names. The staging
+checks above exercise the hosted transfer, limits, and independent sessions.
+
+To exercise the real commit path locally, use a fresh PostgreSQL database
+named `focuscard_storage_test` and a local Supabase Storage server with its
+own schema initialized. Set `FOCUSCARD_STORAGE_TEST_DB` and
+`FOCUSCARD_STORAGE_TEST_URL` to loopback endpoints, and
+`FOCUSCARD_STORAGE_TEST_JWT_SECRET` to the local server's test secret. Set
+`FOCUSCARD_STORAGE_TEST_PSQL` if `psql` is outside the path.
+`node --test tests/local-storage/mistake-files-race.mjs` installs the
+app migrations into that disposable database and runs standard HTTP uploads
+against the deletion RPC. It pauses the actual Storage transaction before
+and after the row lock to verify both race orderings.
+
+The staging harness runs with
+`node --test tests/hosted/mistake-files.mjs`. It accepts only the explicit
+`FOCUSCARD_HOSTED_TEST_PROJECT=tbyyaudfhsrsiqulzuvb` target and reads
+`FOCUSCARD_STAGING_PUBLISHABLE_KEY` and `FOCUSCARD_STAGING_ADMIN_KEY`
+from its process environment. It creates two disposable Auth users
+and removes their exact test keys before deleting the accounts.
+Its default preflight expects the write lock migration and zero settings
+rows. After configuration is approved and inserted, set
+`FOCUSCARD_STAGING_VERIFICATION=enabled`
+and pass the approved `FOCUSCARD_STAGING_QUOTA_BYTES` and
+`FOCUSCARD_STAGING_MAX_PENDING` to run the authenticated suite.
+
 ## Web AI assistant (bring your own API key)
 
 Deploy the new authenticated Edge Function from the linked project root:

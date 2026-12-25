@@ -12,6 +12,7 @@ const project = 'https://fixture.supabase.invalid';
 const migrations = new URL('../../supabase/migrations/', import.meta.url);
 
 async function temporaryScreenshots(t) {
+  if (process.env.FOCUSCARDS_TEST_SCREENSHOTS !== '1') return async () => {};
   const root = fileURLToPath(new URL('../../screenshots/', import.meta.url));
   await mkdir(root, { recursive: true });
   const dir = await mkdtemp(join(root, 'playwright-'));
@@ -48,6 +49,7 @@ export async function startApp(t, { enabled = true } = {}) {
       'select current_setting(''request.jwt.claim.sub'', true)::uuid';
     grant usage on schema auth to authenticated;
   `);
+  await db.exec(await readFile(new URL('../storage-fixture.sql', import.meta.url), 'utf8'));
   for (const name of (await readdir(migrations)).filter(file => file.endsWith('.sql')).sort()) {
     await db.exec(await readFile(new URL(name, migrations), 'utf8'));
   }
@@ -78,8 +80,9 @@ export async function startApp(t, { enabled = true } = {}) {
     return session;
   }
 
-  async function openPage(path = '/', session = null) {
+  async function openPage(path = '/', session = null, options = {}) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: 'en-US',
+      ...options,
       storageState: session && { cookies: [], origins: [{ origin, localStorage: [
         { name: 'sb-fixture-auth-token', value: JSON.stringify(session) },
       ] }] } });
@@ -133,7 +136,7 @@ export async function startApp(t, { enabled = true } = {}) {
         'content-range': `*/${rows[0]?.total ?? rows.length}`,
       } });
     });
-    await page.goto(new URL(path, origin).href);
+    await page.goto(new URL(path, origin).href, { timeout: 30000 });
     return page;
   }
   const signIn = async name => openPage('/', await addAccount(name));
@@ -183,6 +186,20 @@ function execute(tx, { pathname, searchParams: params }, body) {
         body.p_id, body.p_expected_revision, body.p_kind, body.p_initial_error_type,
         body.p_subject_id, body.p_topic_id, body.p_tags,
       ]);
+    case '/rest/v1/rpc/mb_search_records':
+      return tx.query('select mb_search_records($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) as scalar_result', [
+        body.p_archived, body.p_text, body.p_from, body.p_until, body.p_subjects,
+        body.p_topics, body.p_kinds, body.p_error_types, body.p_tags, body.p_before, body.p_before_id,
+      ]);
+    case '/rest/v1/rpc/mb_batch_classify_records':
+      return tx.query('select mb_batch_classify_records($1,$2) as scalar_result',
+        [JSON.stringify(body.p_records), JSON.stringify(body.p_changes)]);
+    case '/rest/v1/rpc/mb_batch_set_record_archived':
+      return tx.query('select mb_batch_set_record_archived($1,$2) as scalar_result',
+        [JSON.stringify(body.p_records), body.p_archived]);
+    case '/rest/v1/rpc/mb_set_record_archived':
+      return tx.query('select * from mb_set_record_archived($1,$2,$3)',
+        [body.p_id, body.p_expected_revision, body.p_archived]);
     case '/rest/v1/mb_subjects':
       return body
         ? tx.query('insert into mb_subjects(name) values ($1) returning *', [body.name])
@@ -193,10 +210,14 @@ function execute(tx, { pathname, searchParams: params }, body) {
         : tx.query('select * from mb_topics where user_id = $1 order by name, id', [params.get('user_id').slice(3)]);
     case '/rest/v1/mb_records': {
       assert.equal(params.get('published_at'), 'not.is.null');
-      assert.equal(params.get('archived_at'), 'is.null');
+      if (params.get('select') === 'tags') return tx.query(`select tags from mb_records
+        where user_id = $1 and published_at is not null and cardinality(tags) > 0 order by id
+        offset $2 limit $3`,
+      [params.get('user_id').slice(3), params.get('offset') || 0, params.get('limit') || 500]);
       if (params.has('id')) return tx.query(`select * from mb_records
-        where id = $1 and user_id = $2 and published_at is not null and archived_at is null`,
+        where id = $1 and user_id = $2 and published_at is not null`,
       [params.get('id').slice(3), params.get('user_id').slice(3)]);
+      assert.equal(params.get('archived_at'), 'is.null');
       assert.equal(params.get('order'), 'captured_at.desc,id.desc');
       const cursor = params.get('or')?.match(/^\(captured_at\.lt\.([^,]+),and\(captured_at\.eq\.\1,id\.lt\.([\da-f-]+)\)\)$/);
       if (params.has('or')) assert.ok(cursor, 'Invalid timestamp and ID cursor');

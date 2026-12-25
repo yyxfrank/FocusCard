@@ -33,12 +33,10 @@ For every task:
 4.  Keep the changes within the task's scope. Explain any essential
     adjacent change.
 5.  Add/update meaningful tests.
-6.  Run relevant tests, lint and build checks. Follow the `prove-it`
-    skill. For UI tasks, use Playwright and capture temporary screenshots
-    with the shared `shot` helper. Automatically delete only the current
-    run's screenshots on both success and failure. This applies to all
-    screenshot instructions below. For database-only tasks, explain why
-    Playwright is not applicable.
+6.  Run relevant automated tests, lint and build checks. Use normal
+    Playwright assertions for UI tasks. Read or use the `prove-it` skill
+    and capture screenshots only when the user explicitly requests
+    `prove-it`. Delete temporary screenshots from that run afterward.
 7.  Report exact commands and observed results. Separate automated
     verification, code inspection and unverified items. Never claim an
     unrun check passed.
@@ -66,8 +64,8 @@ After every task, report:
 -   Task ID and title.
 -   What changed and important files/migrations.
 -   Tests/checks run, with exact commands and results.
--   `prove-it` result and Playwright screenshot cleanup result (or why
-    Playwright is not applicable).
+-   Browser test results for UI changes. Report `prove-it` and
+    screenshot cleanup only when explicitly requested.
 -   Manual checks for the user.
 -   Known limitations and anything not verified.
 -   Confirmation that no later task was started.
@@ -340,7 +338,34 @@ assignment, AI diagnosis, image evidence and review tasks.
 
 ### S1.5 --- Classification, archive and search
 
-**Status: NOT STARTED**
+**Status: AWAITING USER VERIFICATION**
+
+The user asked to proceed after applying the S1.4 migration. S1.4 Web
+code is committed in `43a57e9`. The staged S1.4 migration and test
+changes were preserved.
+
+**Implementation.** All Records and Archive use owner-scoped server
+search with exact totals and stable timestamp and ID cursors. Batch
+classification tracks up to 50 selected revisions and reports updated,
+stale and failed records. Each field has independent keep, set and clear
+actions. Record Detail archives and restores through the existing command.
+Apply `202612240002_mistake_book_organization.sql` after
+`202612240001_mistake_book_detail_fields.sql`.
+
+**Verification.** `node --test tests/mistake-database.test.mjs` passed 19
+tests. `npm.cmd test` passed 81 tests. Web lint and build passed, with the
+existing chunk size warning on build. Edge passed 26 tests with the
+command below. All 80 temporary screenshots were removed. Desktop batch
+controls and 320-pixel filters were checked in Edge. Hosted Supabase
+remains to be checked during manual acceptance.
+
+```powershell
+npm.cmd --prefix focuscards-web run lint
+npm.cmd --prefix focuscards-web run build
+$env:NODE_PATH="$env:USERPROFILE\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\node_modules"
+$env:BROWSER_CHANNEL="msedge"
+node --test --test-concurrency=1 tests/browser/mistake-inbox.mjs tests/browser/mistake-dashboard.mjs tests/browser/mistake-detail.mjs
+```
 
 **Goal:** Make a growing record collection easy to organize and
 retrieve.
@@ -378,7 +403,39 @@ review scheduling.
 
 ### S1.6 --- Slice 1 integration and acceptance gate
 
-**Status: NOT STARTED**
+**Status: DONE**
+
+Marked done at the user's direction. The latest commit is `5fb6de9`.
+The two follow-up migrations listed below are present in the working tree.
+
+**Implementation.** Slice 1 integration and acceptance gate. No new
+feature code was required; the task verified the complete text workflow
+and Dashboard together against the A1 text path, A2 classification/batch,
+A4 record type/concept handling and A8 user isolation scenarios, plus
+sign-in landing, protected deep-link return, Dashboard quick actions,
+card draft round-trip and the existing Flashcards creation/review/profile
+workflows. Apply `202612240002_mistake_book_organization.sql` and
+`202612240003_mistake_book_batch_archive.sql` after
+`202612240001_mistake_book_detail_fields.sql` in a test or hosted
+environment.
+
+**Verification.** `npm.cmd test` passed 82 tests, including the 19
+`tests/mistake-database.test.mjs` tests. Web lint and build passed, with
+the existing chunk size warning on build. `git diff --check` passed with
+Windows line-ending notices. Edge passed 27 browser tests with the
+command below; the full Dashboard → Quick Capture → Inbox → Record Detail
+→ Edit → All Records → Classification → Archive/Unarchive → Search flow,
+accessibility, keyboard, loading and error states are exercised across
+the three suites. No Critical or High findings were identified. Hosted
+Supabase remains to be checked during manual acceptance.
+
+```powershell
+npm.cmd --prefix focuscards-web run lint
+npm.cmd --prefix focuscards-web run build
+$env:NODE_PATH="$env:USERPROFILE\.cache\codex-runtimes\codex-primary-runtime\dependencies\node\node_modules"
+$env:BROWSER_CHANNEL="msedge"
+node --test --test-concurrency=1 tests/browser/mistake-inbox.mjs tests/browser/mistake-dashboard.mjs tests/browser/mistake-detail.mjs
+```
 
 **Goal:** Prove that the complete text-based workflow and Dashboard work
 together before moving to files.
@@ -395,8 +452,7 @@ together before moving to files.
 -   Run root tests, relevant database tests, Web lint and build.
 -   Run Playwright for Dashboard → Quick Capture → Inbox → Record Detail
     → Edit → All Records → Classification → Archive/Unarchive → Search.
--   Capture temporary screenshots, review accessibility/keyboard/loading/error states
-    and run `prove-it`.
+-   Review accessibility, keyboard, loading and error states in normal browser tests.
 -   Resolve in-scope findings and update the implementation/review log.
 
 **Exit gate:** no unresolved Critical or High findings; required tests
@@ -415,7 +471,55 @@ and A8 real Storage/security tests.
 
 ### S2.1 --- Private Storage foundation and file lifecycle
 
-**Status: NOT STARTED**
+**Status: BLOCKED**
+
+**Implementation.** Apply `202612250001_mistake_book_private_files.sql`
+after the batch archive migration. It adds owner-scoped file metadata,
+immutable object keys, quota reservations, Storage operation policies,
+metadata verification and deletion tombstones. The Web file API
+recovers by file ID and uses the initiating account's session. A
+pending file holds the full bucket ceiling. Uploads remain disabled
+until the bucket and its limits are configured. TUS remains disabled.
+
+**Local verification.** `node --test tests/mistake-files.test.mjs` passed
+9 tests. `npm.cmd test` passed 91 tests. Web lint and build passed, with
+the existing chunk size warning. Edge passed 27 Slice 1 regression
+tests with the S1.6 command. `git diff --check` passed with Windows line
+ending notices.
+
+**Hosted inspection.** The linked `FocusCard-Staging` project
+(`tbyyaudfhsrsiqulzuvb`) reports PostgreSQL 17.12 and 11 applied
+migrations. Read-only queries confirmed RLS, the deployed Storage
+policies, effective RPC grants, a private 30 MiB bucket with
+versioning disabled, and zero file settings rows. The authenticated
+CLI prepared two disposable accounts for the gated preflight.
+`node --test tests/hosted/mistake-files.mjs` passed five preflight
+tests and skipped the gated lifecycle suite. It verified fail-closed
+reservations, standard upload rejection while disabled, private
+visibility, a 7,340,456-byte standard PDF upload using the
+administrative timing client, and hosted type and size rejection.
+The test removed its disposable objects and accounts. The admin
+transfer verifies bucket behavior separately from the user policy.
+
+**Local follow-up.** `202612250002_mistake_book_file_write_lock.sql`
+uses a Storage metadata trigger and the existing deletion RPC row
+lock to serialize upload commits and deletion. It removes the old
+drain timer columns and preserves the owner quota rules. The Web
+client can retry removal as soon as deletion starts.
+
+**Follow-up verification.** The official Storage
+`v1.112.1-node-26.15.1` service and PostgreSQL 17.12 ran locally
+with a disposable bucket and database. The HTTP race suite passed
+both write/delete orderings and retry recovery. `npm.cmd test`
+passed 91 tests, Web lint and build passed, and Edge passed all
+27 Slice 1 regressions. The build reported its existing chunk
+size warning.
+
+**Staging gate.** The follow-up has not been deployed. The staging
+settings row is still empty and upload activation needs separate
+approval. The authenticated upload, quota, TUS rejection and
+deletion-race matrix in `tests/hosted/mistake-files.mjs` requires
+that deployment and activation.
 
 **Goal:** Establish a verified, owner-isolated file foundation before
 enabling image capture.
@@ -504,9 +608,8 @@ not delete the source.
 Complete A1 image, A2 evidence, A7 source and A8 object tests. Test
 quota races, interrupted uploads, missing objects, expiry, cleanup,
 multiple attachments and concurrent last-image removal with two real
-staging users and signed-out access. Run `prove-it`, tests, lint/build
+staging users and signed-out access. Run tests, lint/build
 and Playwright for image capture, evidence viewer and Course Library.
-Capture temporary screenshots.
 
 **Exit:** no unresolved Critical/High security or data-integrity
 findings; user verifies and commits before Slice 3.
@@ -593,7 +696,7 @@ historical-discovery-after-mastery policy without Slice 4 confirmation.
 Complete A2--A4 and cross-disciplinary tests: same-record multiple
 occurrences, same-question new attempts, drafts/voids, direct/linked
 counts, deduplication, filters, pagination, no recursion, correction and
-removal. Run `prove-it`, tests, lint/build and Playwright. User verifies
+removal. Run tests, lint/build and Playwright. User verifies
 and commits before Slice 4.
 
 ------------------------------------------------------------------------
@@ -680,7 +783,7 @@ reassessment is auditable and isolated to the correct target.
 Complete A5--A6 and review-isolation tests: early/exact/late retention,
 mixed queue, per-target outcomes, generated-task verification, retries,
 stale revisions, concurrency, UTC/DST boundaries and no cross-Pattern
-leakage. Run `prove-it`, tests, lint/build and Playwright for
+leakage. Run tests, lint/build and Playwright for
 explanation → application → retention.
 
 **Exit:** no premature progression or cross-Pattern leakage; user
@@ -769,7 +872,7 @@ receipt; another analysis requires a fresh export.
 Complete A3 replay, A7 exchange and A8 malicious/mismatched tests,
 including selected files, links, citations, stale revisions, rejected
 proposals, task references, cancellation, duplicate import and lost
-acknowledgement. Run `prove-it`, tests, lint/build and Playwright for
+acknowledgement. Run tests, lint/build and Playwright for
 export → inspect → import → compare → approve → receipt.
 
 **Exit:** no import path can alter Pattern links, review outcomes,
@@ -829,7 +932,7 @@ invariants hold; recovery steps are rehearsed.
     attachments and configured large PDFs.
 -   Measure query/ZIP memory; check Blob URL cleanup and stale request
     cancellation.
--   Run `prove-it`, automated checks and Playwright. Record existing
+-   Run automated checks and Playwright. Record existing
     warnings separately from regressions.
 
 **Accept:** all A1--A8 pass; no blocking accessibility or compatibility
@@ -860,8 +963,7 @@ A task is `DONE` only when:
 -   [ ] Its scope is implemented without bundling later tasks.
 -   [ ] Relevant automated tests pass.
 -   [ ] Relevant lint/build checks pass.
--   [ ] UI tasks follow `prove-it` with Playwright results and automatic
-    screenshot cleanup.
+-   [ ] UI tasks have relevant browser test results.
 -   [ ] No unresolved Critical/High finding remains.
 -   [ ] Design compliance and security impact are reviewed.
 -   [ ] The user manually verifies the task.
@@ -899,7 +1001,7 @@ commit exists.
 > before advancing.
 >
 > Execute exactly one coherent task. Follow the protocol in `tasks.md`
-> and the `prove-it` skill. Do not bundle later tasks. After
+> and use normal automated tests. Do not bundle later tasks. After
 > implementation and verification, set the task to
 > `AWAITING USER VERIFICATION`, provide the required handoff report and
 > stop.

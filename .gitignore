@@ -90,6 +90,10 @@ docs/*
 
 tests/*
 !tests/mistake-database.test.mjs
+!tests/mistake-files.test.mjs
+!tests/storage-fixture.sql
+!tests/hosted/
+!tests/local-storage/
 !tests/browser/
 tests/browser/*
 !tests/browser/mistake-fixture.mjs

@@ -40,7 +40,7 @@ function Feedback({ value }) {
 export default function RecordDetail({ api, id, navigation, captureWarning, listTitle, onBack }) {
   const [record, setRecord] = useState(null);
   const [content, setContent] = useState(null);
-  const [classification, setClassification] = useState(null);
+  const [classification, setClassification] = useState({});
   const [taxonomyVersion, setTaxonomyVersion] = useState(0);
   const [pending, setPending] = useState(null);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -49,7 +49,7 @@ export default function RecordDetail({ api, id, navigation, captureWarning, list
   const request = useRef(null);
   const conflictHeading = useRef(null);
   const contentDirty = record && JSON.stringify(content) !== JSON.stringify(contentOf(record));
-  const classificationDirty = record && JSON.stringify(classification) !== JSON.stringify(classificationOf(record));
+  const classificationDirty = Object.keys(classification).length > 0;
   const dirty = contentDirty || classificationDirty;
   const busy = pending !== null;
 
@@ -89,7 +89,7 @@ export default function RecordDetail({ api, id, navigation, captureWarning, list
     if (signal.aborted) return;
     setRecord(next);
     setContent(contentOf(next));
-    setClassification(classificationOf(next));
+    setClassification({});
     setTaxonomyVersion(value => value + 1);
     setConflict(false);
   }), [api, id, perform]);
@@ -118,11 +118,11 @@ export default function RecordDetail({ api, id, navigation, captureWarning, list
     return perform(section, async signal => {
       const next = section === 'content'
         ? await api.edit(record, content, signal)
-        : await api.classify(record, classification, signal);
+        : await api.classify(record, { ...classificationOf(record), ...classification }, signal);
       if (signal.aborted) return;
       setRecord(next);
       if (section === 'content') setContent(contentOf(next));
-      else setClassification(classificationOf(next));
+      else setClassification({});
       const message = record.workflow === 'inbox' && next.workflow === 'analysing'
         ? 'Draft saved. Find this record in All Records.'
         : section === 'content' ? 'Draft saved.' : 'Classification saved.';
@@ -183,8 +183,8 @@ export default function RecordDetail({ api, id, navigation, captureWarning, list
               <p dir="auto" className="mt-2 max-h-24 overflow-y-auto text-sm whitespace-pre-wrap wrap-anywhere select-text">{record.captured_text}</p>
             </section>
             <section className={panel}>
-              <RecordClassification key={taxonomyVersion} api={api} draft={classification} setDraft={setClassification}
-                busy={busy} disabled={busy || conflict} canSave={classificationDirty} save={() => save('classification')}
+              <RecordClassification key={taxonomyVersion} api={api} record={record} changes={classification} setChanges={setClassification}
+                disabled={busy || conflict} save={() => save('classification')}
                 createLabel={(name, subjectId) => perform('label', signal => api.createLabel(name, subjectId, signal))} />
               <Feedback value={feedback?.section === 'classification' ? feedback : null} />
             </section>

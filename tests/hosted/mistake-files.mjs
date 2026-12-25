@@ -1,0 +1,359 @@
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { request } from 'node:https';
+import { createRequire } from 'node:module';
+import { test } from 'node:test';
+
+const { createClient } = createRequire(new URL('../../focuscards-web/package.json', import.meta.url))('@supabase/supabase-js');
+const stageRef = 'tbyyaudfhsrsiqulzuvb';
+const stageUrl = `https://${stageRef}.supabase.co`;
+const bucketName = 'mistake-book';
+const bucketBytes = 30 * 1024 * 1024;
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j0XcAAAAASUVORK5CYII=', 'base64');
+const blob = new Blob([png], { type: 'image/png' });
+
+if (process.env.FOCUSCARD_HOSTED_TEST_PROJECT !== stageRef
+  || !process.env.FOCUSCARD_STAGING_PUBLISHABLE_KEY
+  || !process.env.FOCUSCARD_STAGING_ADMIN_KEY) {
+  throw new Error('Set the explicit staging ref and both staging keys in the test process environment.');
+}
+
+const client = (key, transport = fetch) => createClient(stageUrl, key, {
+  auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
+  global: { fetch: transport },
+});
+const publicClient = transport => client(process.env.FOCUSCARD_STAGING_PUBLISHABLE_KEY, transport);
+const admin = client(process.env.FOCUSCARD_STAGING_ADMIN_KEY);
+const adminBucket = admin.storage.from(bucketName);
+
+function success(result, label) {
+  if (result.error) {
+    const { status, statusCode, code, name } = result.error;
+    assert.fail(`${label} failed (${status ?? statusCode ?? code ?? name ?? 'unknown error'})`);
+  }
+  return result.data;
+}
+
+function allowedError(result, expected, label) {
+  assert.ok(result.error, `${label} must be rejected`);
+  const actual = [result.error.status, result.error.statusCode, result.error.code].map(String);
+  assert.ok(expected.some(code => actual.includes(code)), `${label} returned ${actual.join('/')}`);
+}
+
+async function disposableAccounts(t) {
+  const users = [];
+  const objectKeys = new Set();
+  t.after(async () => {
+    if (objectKeys.size) {
+      const keys = [...objectKeys];
+      assert.ok(keys.every(key => users.some(user => key.startsWith(user.id + '/'))),
+        'Only remove keys owned by this run’s disposable accounts');
+      success(await adminBucket.remove(keys), 'Remove exact fixture objects');
+      for (const key of keys) {
+        allowedError(await adminBucket.info(key), ['404', 'NoSuchKey'], 'Fixture object absence');
+      }
+    }
+    for (const { id } of users) success(await admin.auth.admin.deleteUser(id), 'Remove disposable account');
+  });
+
+  for (const label of ['alice', 'bob']) {
+    const email = `s21-${label}-${randomUUID()}@example.com`;
+    const username = `s21_${label}_${randomBytes(8).toString('hex')}`;
+    const password = randomBytes(24).toString('base64url') + '!Aa1';
+    const { user } = success(await admin.auth.admin.createUser({
+      email, password, email_confirm: true, user_metadata: { username },
+      app_metadata: { focuscard_fixture: 's2.1-staging' },
+    }), 'Create disposable account');
+    const account = { id: user.id };
+    users.push(account);
+    account.client = publicClient(async (input, options) => {
+      const response = await fetch(input, options);
+      if (response.ok && account.dropReply?.(String(input), options?.method)) {
+        account.dropReply = null;
+        await response.body?.cancel();
+        throw new TypeError('Simulated lost fixture response');
+      }
+      return response;
+    });
+    const { session } = success(await account.client.auth.signInWithPassword({ email, password }), 'Sign in');
+    assert.equal(session.user.id, user.id);
+    account.token = session.access_token;
+    account.bucket = account.client.storage.from(bucketName);
+  }
+  return { alice: users[0], bob: users[1], objectKeys };
+}
+
+function reserve(account, id, { type = 'image/png', size = png.length, purpose = 'record_image' } = {}) {
+  return account.client.rpc('mb_reserve_file', {
+    p_id: id, p_purpose: purpose, p_media_type: type, p_expected_bytes: size,
+  }).single();
+}
+
+function command(account, name, id) {
+  return account.client.rpc(`mb_${name}`, { p_id: id }).single();
+}
+
+function keyFor(account, id, extension = 'png') {
+  return `${account.id}/${id}/original.${extension}`;
+}
+
+function smallPdfWithPadding() {
+  const stream = Buffer.alloc(7 * 1024 * 1024, 32);
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>',
+    '<< /Type /Pages /Count 1 /Kids [3 0 R] >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R >>',
+    `<< /Length ${stream.length} >>\nstream\n${stream.toString()}\nendstream`,
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets = objects.map((content, index) => {
+    const offset = pdf.length;
+    pdf += `${index + 1} 0 obj\n${content}\nendobj\n`;
+    return offset;
+  });
+  const xref = pdf.length;
+  pdf += 'xref\n0 5\n0000000000 65535 f \n';
+  for (const offset of offsets) pdf += `${String(offset).padStart(10, '0')} 00000 n \n`;
+  return new Blob([`${pdf}trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`],
+    { type: 'application/pdf' });
+}
+
+function startSlowUpload(account, key) {
+  const directUrl = `https://${stageRef}.storage.supabase.co/storage/v1/object/${bucketName}/${key}`;
+  const upload = request(directUrl, {
+    method: 'POST', headers: {
+      apikey: process.env.FOCUSCARD_STAGING_PUBLISHABLE_KEY,
+      Authorization: `Bearer ${account.token}`,
+      'Content-Type': blob.type, 'Content-Length': png.length, 'x-upsert': 'false',
+    },
+  });
+  let ended = false;
+  const response = new Promise(resolve => {
+    upload.once('response', incoming => {
+      ended = true;
+      incoming.resume();
+      resolve({ status: incoming.statusCode });
+    });
+    upload.once('error', error => {
+      ended = true;
+      resolve({ error: error.code ?? error.name });
+    });
+  });
+  const sent = new Promise((resolve, reject) => {
+    upload.once('error', reject);
+    upload.write(png.subarray(0, 16), resolve);
+  });
+  return {
+    response, sent, get ended() { return ended; },
+    finish() { upload.end(png.subarray(16)); },
+    stop() { upload.destroy(); },
+  };
+}
+
+const activate = process.env.FOCUSCARD_STAGING_VERIFICATION === 'enabled';
+
+test('FocusCard-Staging file verification before activation', { skip: activate }, async t => {
+  const { alice, bob, objectKeys } = await disposableAccounts(t);
+  const anonymous = { client: publicClient() };
+  const id = randomUUID();
+  const key = keyFor(alice, id);
+  const bucket = success(await admin.storage.getBucket(bucketName), 'Read staging bucket');
+  assert.equal(bucket.public, false);
+  assert.equal(Number(bucket.file_size_limit), bucketBytes);
+
+  await t.test('blocks reservations and standard upload before settings are approved', async () => {
+    for (const account of [alice, bob]) {
+      allowedError(await reserve(account, id), ['55000'], 'Disabled reservation');
+      allowedError(await account.bucket.upload(keyFor(account, id), blob, { upsert: false }),
+        ['403', 'Unauthorized', 'AccessDenied'], 'Disabled upload');
+    }
+    allowedError(await reserve(anonymous, id), ['42501'], 'Signed-out reservation');
+    allowedError(await publicClient().storage.from(bucketName).upload(key, blob, { upsert: false }),
+      ['401', '403', 'Unauthorized', 'AccessDenied'], 'Signed-out upload');
+  });
+
+  await t.test('owner-scoped RPCs hide unknown IDs from both authenticated accounts', async () => {
+    for (const account of [alice, bob]) {
+      for (const operation of ['finalize_file', 'begin_file_delete', 'finish_file_delete']) {
+        allowedError(await command(account, operation, id), ['P0002'], operation);
+      }
+      const files = success(await account.client.from('mb_files').select('id').eq('id', id), 'Read fixture ID');
+      assert.deepEqual(files, []);
+    }
+  });
+
+  await t.test('rejects a Storage metadata commit without a reservation even when RLS is bypassed', async () => {
+    objectKeys.add(key);
+    allowedError(await adminBucket.upload(key, blob, { upsert: false }),
+      ['403', 'AccessDenied', 'Unauthorized', '42501'], 'Commit without pending reservation');
+    allowedError(await adminBucket.info(key), ['404', 'NoSuchKey'], 'Confirm rejected object absence');
+    objectKeys.delete(key);
+  });
+});
+
+test('FocusCard-Staging authenticated file lifecycle', { skip: !activate }, async t => {
+  const quota = Number(process.env.FOCUSCARD_STAGING_QUOTA_BYTES);
+  const maxPending = Number(process.env.FOCUSCARD_STAGING_MAX_PENDING);
+  assert.ok(Number.isSafeInteger(quota) && quota >= bucketBytes && quota <= 4 * bucketBytes,
+    'Set the approved staging-only quota. This suite exercises up to four simultaneous holds.');
+  assert.ok(Number.isInteger(maxPending) && maxPending > 0 && maxPending <= 50,
+    'Set the approved staging-only pending limit.');
+  const { alice, bob, objectKeys } = await disposableAccounts(t);
+  const anonBucket = publicClient().storage.from(bucketName);
+  const denied = ['400', '401', '403', '404', 'NoSuchKey', 'AccessDenied', 'Unauthorized'];
+  const id = randomUUID();
+  const key = keyFor(alice, id);
+  objectKeys.add(key);
+  let image;
+  let pdfFile;
+  const races = [];
+
+  await t.test('matches a reservation and rejects changed inputs for the same UUID', async () => {
+    const initial = success(await reserve(alice, id), 'Reserve small image');
+    assert.equal(initial.charged_bytes, bucketBytes);
+    assert.deepEqual(success(await reserve(alice, id), 'Retry same UUID'), initial);
+    allowedError(await reserve(alice, id, { size: png.length + 1 }), ['23505'], 'Changed size');
+    allowedError(await reserve(alice, id, { type: 'image/jpeg' }), ['23505'], 'Changed media type');
+  });
+
+  await t.test('rejects unsupported and oversized files at the RPC and Storage boundaries', async () => {
+    allowedError(await reserve(alice, randomUUID(), { type: 'image/svg+xml' }), ['22023'], 'Unsupported MIME');
+    allowedError(await reserve(alice, randomUUID(), { size: bucketBytes + 1 }), ['22023'], 'Oversized reservation');
+    allowedError(await alice.bucket.upload(key, new Blob(['data'], { type: 'image/svg+xml' })),
+      ['400', '403', '415', 'InvalidMimeType', 'Unauthorized'], 'Unsupported MIME upload');
+    allowedError(await alice.bucket.upload(key, new Blob([Buffer.alloc(bucketBytes + 1)], { type: blob.type })),
+      ['413', 'EntityTooLarge'], 'Oversized Storage payload');
+  });
+
+  await t.test('rejects TUS and a foreign or signed-out upload using a valid reserved key', async () => {
+    const userKey = process.env.FOCUSCARD_STAGING_PUBLISHABLE_KEY;
+    const tusMetadata = Object.entries({ bucketName, objectName: key, contentType: blob.type })
+      .map(([name, value]) => `${name} ${Buffer.from(value).toString('base64')}`).join(',');
+    const response = await fetch(`${stageUrl}/storage/v1/upload/resumable`, {
+      method: 'POST', headers: {
+        apikey: userKey, Authorization: `Bearer ${alice.token}`, 'Tus-Resumable': '1.0.0',
+        'Upload-Length': String(png.length), 'Upload-Metadata': tusMetadata,
+      },
+    });
+    assert.ok([401, 403, 404, 405].includes(response.status), `TUS create returned ${response.status}`);
+    await response.body?.cancel();
+    allowedError(await alice.bucket.createSignedUploadUrl(key), denied, 'Signed upload to a pending reservation');
+    allowedError(await alice.bucket.upload(key, blob, { upsert: true }), denied, 'Upsert to a pending reservation');
+    for (const bucket of [bob.bucket, anonBucket]) {
+      allowedError(await bucket.upload(key, blob, { upsert: false }), denied, 'Non-owner upload');
+    }
+  });
+
+  await t.test('uploads a small raster image with the owner JWT and recovers finalization', async () => {
+    assert.equal(success(await command(alice, 'finalize_file', id), 'Before upload').state, 'pending');
+    alice.dropReply = (url, method) => method === 'POST' && url.endsWith(`/object/${bucketName}/${key}`);
+    const upload = await alice.bucket.upload(key, blob, { upsert: false });
+    assert.ok(upload.error && alice.dropReply === null, 'Lose the successful JWT upload response');
+    allowedError(await alice.bucket.download(key), denied, 'Pending object is private');
+    alice.dropReply = (url, method) => method === 'POST' && url.includes('/rpc/mb_finalize_file');
+    const finalized = await command(alice, 'finalize_file', id);
+    assert.ok(finalized.error && alice.dropReply === null, 'Lose the successful finalization response');
+    image = success(await command(alice, 'finalize_file', id), 'Replayed finalization');
+    assert.equal(image.state, 'ready');
+    assert.equal(image.charged_bytes, png.length);
+    const download = success(await alice.bucket.download(key), 'Owner download');
+    assert.deepEqual(Buffer.from(await download.arrayBuffer()), png);
+  });
+
+  await t.test('blocks other users, signed-out reads, listing, signing, public URL, replace, copy and direct deletion', async () => {
+    assert.ok(image, 'A ready fixture is required for policy tests');
+    for (const bucket of [bob.bucket, anonBucket]) {
+      allowedError(await bucket.download(key), denied, 'Non-owner download');
+    }
+    assert.deepEqual(success(await alice.bucket.list(alice.id), 'Owner Storage list'), []);
+    allowedError(await alice.bucket.createSignedUrl(key, 60), denied, 'Signed download URL');
+    allowedError(await alice.bucket.createSignedUploadUrl(key), denied, 'Signed upload URL');
+    const publicUrl = alice.bucket.getPublicUrl(key).data.publicUrl;
+    const publicResponse = await fetch(publicUrl);
+    assert.ok([400, 401, 403, 404].includes(publicResponse.status), `Public URL returned ${publicResponse.status}`);
+    await publicResponse.body?.cancel();
+    allowedError(await alice.bucket.update(key, blob), denied, 'Replace');
+    const copyKey = keyFor(alice, randomUUID());
+    objectKeys.add(copyKey);
+    allowedError(await alice.bucket.copy(key, copyKey), denied, 'Copy');
+    const directDelete = await alice.bucket.remove([key]);
+    if (directDelete.error) allowedError(directDelete, denied, 'Direct delete');
+    else assert.deepEqual(directDelete.data, []);
+    success(await alice.bucket.download(key), 'Object after direct delete attempt');
+  });
+
+  await t.test('concurrent reservations fit byte quota and open holds across two sessions', async () => {
+    assert.ok(image, 'Complete one file to test byte quota separately');
+    // A second client uses the same legitimate account token and a separate HTTP session.
+    const independent = { client: publicClient() };
+    const requests = Array.from({ length: Math.floor(quota / bucketBytes) + 2 }, () => randomUUID());
+    const results = await Promise.all(requests.map((fileId, index) => {
+      if (index % 2 === 0) return reserve(alice, fileId);
+      return independent.client.rpc('mb_reserve_file', {
+        p_id: fileId, p_purpose: 'record_image', p_media_type: blob.type, p_expected_bytes: png.length,
+      }).setHeader('Authorization', `Bearer ${alice.token}`).single();
+    }));
+    for (const result of results) {
+      if (result.error) allowedError(result, ['54000'], 'Concurrent quota rejection');
+      else races.push(result.data);
+    }
+    assert.equal(races.length, Math.min(maxPending, Math.floor((quota - image.charged_bytes) / bucketBytes)));
+    assert.ok(results.some(result => result.error), 'At least one concurrent request must exceed a limit');
+  });
+
+  await t.test('standard upload and finalize a PDF above 6 MiB', async () => {
+    const pdf = smallPdfWithPadding();
+    const pdfId = randomUUID();
+    const pdfKey = keyFor(bob, pdfId, 'pdf');
+    objectKeys.add(pdfKey);
+    success(await reserve(bob, pdfId, { type: pdf.type, size: pdf.size, purpose: 'library_document' }), 'Reserve PDF');
+    success(await bob.bucket.upload(pdfKey, pdf, { upsert: false }), 'Standard PDF upload');
+    pdfFile = success(await command(bob, 'finalize_file', pdfId), 'Finalize PDF');
+    assert.equal(pdfFile.charged_bytes, pdf.size);
+    const stored = success(await bob.bucket.download(pdfKey), 'Download PDF');
+    assert.equal(stored.size, pdf.size);
+  });
+
+  await t.test('rejects a late upload, recovers a lost deletion reply and releases quota after absence', async () => {
+    assert.ok(image && pdfFile && races.length, 'A ready object and pending holds are required');
+    const raceFile = races[0];
+    objectKeys.add(raceFile.object_key);
+    const inFlight = startSlowUpload(alice, raceFile.object_key);
+    try {
+      await inFlight.sent;
+      assert.equal(inFlight.ended, false, 'Slow request should be open before beginning deletion');
+      const cleanup = [
+        [alice, image], [bob, pdfFile], ...races.map(file => [alice, file]),
+      ];
+      const deleting = await Promise.all(cleanup.map(async ([account, file]) => [
+        account, success(await command(account, 'begin_file_delete', file.id), 'Begin deletion'),
+      ]));
+      allowedError(await alice.bucket.download(key), denied, 'Deleting object visibility');
+      const beforeRemove = success(await command(alice, 'finish_file_delete', id), 'Recheck existing object');
+      assert.equal(beforeRemove.state, 'deleting');
+      assert.equal(beforeRemove.charged_bytes, png.length);
+      for (const [account, file] of deleting) {
+        if (file.id === id || file.id === pdfFile.id) {
+          account.dropReply = (url, method) => method === 'DELETE' && url.endsWith(`/object/${bucketName}`);
+          const removed = await account.bucket.remove([file.object_key]);
+          assert.ok(removed.error && account.dropReply === null, 'Lose the successful Storage deletion response');
+          allowedError(await adminBucket.info(file.object_key), ['404', 'NoSuchKey'], 'Verify absent before release');
+        }
+        const tombstone = success(await command(account, 'finish_file_delete', file.id), 'Tombstone');
+        assert.equal(tombstone.state, 'deleted');
+        assert.equal(tombstone.charged_bytes, 0);
+      }
+      inFlight.finish();
+      const fate = await inFlight.response;
+      assert.ok(fate.error || [400, 401, 403, 404, 408, 409].includes(fate.status), 'Late upload must be rejected');
+      allowedError(await adminBucket.upload(raceFile.object_key, blob, { upsert: false }),
+        ['403', 'AccessDenied', 'Unauthorized', '42501'], 'Privileged late metadata write');
+      allowedError(await adminBucket.info(raceFile.object_key), ['404', 'NoSuchKey'], 'No late Storage object');
+      const recovered = success(await command(alice, 'finish_file_delete', id), 'Replay lost delete response');
+      assert.equal(recovered.charged_bytes, 0);
+      assert.equal(success(await reserve(alice, randomUUID()), 'Reserve with released quota').state, 'pending');
+    } finally {
+      inFlight.stop();
+    }
+  });
+});

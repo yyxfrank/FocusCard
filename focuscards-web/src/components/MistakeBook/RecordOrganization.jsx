@@ -14,10 +14,6 @@ function LabelStatus({ labels, error, retry }) {
     : <p role="status">Loading subjects and topics…</p>;
 }
 
-function Options({ options }) {
-  return options.map(({ id, name }) => <option key={id} value={id}>{name}</option>);
-}
-
 function localBoundary(date, nextDay = false) {
   if (!date) return null;
   const [year, month, day] = date.split('-').map(Number);
@@ -120,65 +116,4 @@ export function RecordSearch({ filters, onApply, taxonomy, disabled }) {
 
 function splitTags(value) {
   return value.split(/\r?\n/).map(tag => tag.trim().toLowerCase()).filter(Boolean);
-}
-
-const batchFields = [
-  ['kind', 'Type'], ['initial_error_type', 'Initial error type'], ['subject_id', 'Subject'], ['topic_id', 'Topic'], ['tags', 'Tags'],
-];
-
-export function BatchClassification({ count, taxonomy, disabled, save }) {
-  const { labels } = taxonomy;
-  const [operations, setOperations] = useState({});
-  const [subject, setSubject] = useState('');
-  const names = new Map(labels?.subjects.map(row => [row.id, row.name]));
-  const topics = labels?.topics
-    .filter(topic => operations.subject_id !== 'set' || !subject || topic.subject_id === subject)
-    .map(topic => ({ ...topic, name: names.get(topic.subject_id) + ' / ' + topic.name }));
-  const options = { kind: recordTypes, initial_error_type: initialErrorTypes, subject_id: labels?.subjects, topic_id: topics };
-
-  function submit(event) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const changes = {};
-    for (const [key] of batchFields) {
-      if (operations[key] === 'clear') changes[key] = null;
-      if (operations[key] === 'set') {
-        const value = form.get(key)?.trim();
-        if (!value) return;
-        changes[key] = key === 'tags' ? splitTags(value) : value;
-      }
-    }
-    if (Object.keys(changes).length) void save(changes);
-  }
-
-  return <form aria-label="Batch classification" onSubmit={submit} className={box}>
-    <fieldset disabled={disabled} className="min-w-0">
-      <legend className="font-semibold">Batch classification · {count} selected</legend>
-      <p className="my-2 text-gray-600 dark:text-gray-300">If you change the subject, set or clear any incompatible topic explicitly.</p>
-      <div className="grid gap-3 sm:grid-cols-2">
-        {batchFields.map(([key, label]) => <div key={key}>
-          <label>{label} action
-            <select className={input} value={operations[key] ?? 'keep'}
-              onChange={event => setOperations(previous => ({ ...previous, [key]: event.target.value }))}>
-              <option value="keep">Keep existing</option>
-              <option value="set" disabled={key !== 'tags' && !options[key]}>{key === 'tags' ? 'Replace tags' : 'Set value'}</option>
-              <option value="clear">Clear</option>
-            </select>
-          </label>
-          {operations[key] === 'set' && <label className="block mt-2">{key === 'tags' ? 'Tags (one per line)' : label}
-            {key === 'tags'
-              ? <textarea name={key} required className={input} rows={2} />
-              : <select name={key} required className={input} defaultValue=""
-                  onChange={key === 'subject_id' ? event => setSubject(event.target.value) : undefined}>
-                <option value="">Choose…</option><Options options={options[key] ?? []} />
-              </select>}
-          </label>}
-        </div>)}
-      </div>
-      <LabelStatus {...taxonomy} />
-      <button type="submit" className={`${primary} mt-3`} disabled={!count || !Object.values(operations).some(value => value !== 'keep')}>
-        Save batch classification
-      </button>
-    </fieldset>
-  </form>;
 }

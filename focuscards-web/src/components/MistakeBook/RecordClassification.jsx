@@ -4,135 +4,187 @@ import { initialErrorTypes, recordTypes } from './classificationOptions.js';
 
 const control = 'block w-full min-w-0 mt-1 p-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900';
 const secondary = 'rounded-md px-3 py-2 border border-gray-300 dark:border-gray-600 disabled:opacity-50';
+const own = (object, key) => Object.hasOwn(object, key);
+const optionValue = value => 'set:' + value;
+const fields = [
+  ['kind', 'Type'], ['initial_error_type', 'Initial error type'], ['subject_id', 'Subject'],
+  ['topic_id', 'Topic'], ['tags', 'Tags'],
+];
 
-function SelectField({ label, value, options, onChange, disabled, help }) {
+function ChangeSelect({ label, value, options, onChange, help, current, canAdd, addDisabled, tagCount, onUndo }) {
   const id = useId();
+  const showCurrent = value === '' && Boolean(current);
   return <div className="min-w-0">
     <div className="flex min-h-6 items-center gap-2">
       <label htmlFor={id}>{label}</label>
       {help}
+      {onUndo && <button type="button" className="ml-auto text-xs underline"
+        aria-label={`Undo ${label} change`} onClick={onUndo}>Undo</button>}
     </div>
-    <select id={id} className={control} value={value} onChange={event => onChange(event.target.value)} disabled={disabled}>
-      <option value="">Unspecified</option>
-      {options.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-    </select>
+    <div className="relative">
+      <select id={id} className={control} value={value} aria-describedby={showCurrent ? `${id}-current` : undefined}
+        onChange={event => onChange(event.target.value)}>
+        <option value="" hidden />
+        {tagCount > 0 && <option value="tags-selected" disabled>{tagCount} selected</option>}
+        {value.startsWith('set:') && !options.some(option => optionValue(option.id) === value) &&
+          <option value={value} disabled>Selected value unavailable</option>}
+        {options.map(({ id, name }) => <option key={id} value={optionValue(id)}>{name}</option>)}
+        {canAdd && <option value="add" disabled={addDisabled}>Add...</option>}
+        <option value="clear">Clear</option>
+      </select>
+      {showCurrent && <span id={`${id}-current`} dir="auto"
+        className="pointer-events-none absolute inset-s-2 inset-e-7 top-1/2 -translate-y-1/2 truncate">{current}</span>}
+    </div>
   </div>;
 }
 
-export default function RecordClassification({ api, draft, setDraft, save, createLabel, busy, disabled, canSave }) {
-  const [taxonomy, setTaxonomy] = useState(null);
+export default function RecordClassification({ api, record, batchCount, changes, setChanges, save, createLabel, disabled, className }) {
+  const [labels, setLabels] = useState(null);
+  const [tags, setTags] = useState([]);
   const [loadError, setLoadError] = useState(false);
+  const [tagError, setTagError] = useState(false);
   const [retry, setRetry] = useState(0);
-  const [tag, setTag] = useState('');
-  const [newLabel, setNewLabel] = useState(null);
+  const [addition, setAddition] = useState(null);
+  const batch = batchCount != null;
+  const subjects = labels?.subjects ?? [];
+  const effectiveSubject = own(changes, 'subject_id') ? changes.subject_id : record?.subject_id;
+  const effectiveTopic = own(changes, 'topic_id') ? changes.topic_id : record?.topic_id;
+  const availableTopics = labels?.topics ?? [];
+  const topicSubject = availableTopics.find(topic => topic.id === effectiveTopic)?.subject_id;
+  const incompatibleTopic = effectiveTopic && (own(changes, 'subject_id') || own(changes, 'topic_id')) &&
+    (!effectiveSubject ? !batch || own(changes, 'subject_id') : topicSubject && topicSubject !== effectiveSubject);
+  const editableTags = own(changes, 'tags') ? changes.tags ?? [] : record?.tags ?? [];
 
   useEffect(() => {
     const controller = new AbortController();
-    api.taxonomy(controller.signal).then(data => {
-      if (!controller.signal.aborted) setTaxonomy(data);
-    }).catch(() => {
-      if (!controller.signal.aborted) setLoadError(true);
-    });
+    api.taxonomy(controller.signal).then(value => {
+      if (!controller.signal.aborted) setLabels(value);
+    }).catch(() => { if (!controller.signal.aborted) setLoadError(true); });
+    api.tagOptions(controller.signal).then(value => {
+      if (!controller.signal.aborted) setTags(value);
+    }).catch(() => { if (!controller.signal.aborted) setTagError(true); });
     return () => controller.abort();
   }, [api, retry]);
 
-  function update(field, value) {
-    setDraft(previous => ({ ...previous, [field]: value }));
+  const subjectNames = new Map(subjects.map(row => [row.id, row.name]));
+  const options = {
+    kind: recordTypes,
+    initial_error_type: initialErrorTypes,
+    subject_id: subjects,
+    topic_id: availableTopics
+      .filter(topic => effectiveSubject ? topic.subject_id === effectiveSubject : batch && !own(changes, 'subject_id'))
+      .map(topic => ({ ...topic, name: effectiveSubject ? topic.name : subjectNames.get(topic.subject_id) + ' / ' + topic.name })),
+    tags: [...new Set([...tags, ...editableTags])].map(tag => ({ id: tag, name: tag })),
+  };
+
+  function update(key, value) {
+    const sameAsSaved = record && (key === 'tags'
+      ? (value ?? []).length === record.tags.length && record.tags.every(tag => value?.includes(tag))
+      : value === (record[key] ?? null));
+    setChanges(previous => {
+      const next = { ...previous };
+      if (value === undefined || sameAsSaved) delete next[key];
+      else next[key] = value;
+      return next;
+    });
   }
 
-  function chooseSubject(value) {
-    setNewLabel(null);
-    setDraft(previous => ({ ...previous, subject_id: value, topic_id: '' }));
+  function addTag(tag) {
+    update('tags', [...new Set([...editableTags, tag])]);
   }
 
-  function addTag() {
-    const name = tag.trim();
-    if (name && !draft.tags.includes(name)) update('tags', [...draft.tags, name]);
-    setTag('');
+  function choose(key, value) {
+    setAddition(value === 'add' ? { key, name: '' } : null);
+    if (value === 'add') return;
+    if (value === '') update(key, undefined);
+    else if (value === 'clear') update(key, null);
+    else if (key === 'tags') addTag(value.slice(4));
+    else update(key, value.slice(4));
   }
 
-  async function addLabel() {
-    if (!newLabel?.name.trim()) return;
-    const subjectId = newLabel.field === 'topic_id' ? draft.subject_id : null;
-    const label = await createLabel(newLabel.name.trim(), subjectId);
-    if (!label) return;
-    if (subjectId) {
-      setTaxonomy(previous => ({ ...previous, topics: [...previous.topics, label] }));
-      update('topic_id', label.id);
-    } else {
-      setTaxonomy(previous => ({ ...previous, subjects: [...previous.subjects, label] }));
-      chooseSubject(label.id);
+  async function add() {
+    if (disabled || !addition?.name.trim()) return;
+    const { key } = addition;
+    const name = addition.name.trim();
+    if (key === 'tags') {
+      addTag(name.toLowerCase());
+      setAddition(null);
+      return;
     }
-    setNewLabel(null);
+    if (key === 'topic_id' && !effectiveSubject) return;
+    const label = await createLabel(name, key === 'topic_id' ? effectiveSubject : null);
+    if (!label) return;
+    const group = key === 'topic_id' ? 'topics' : 'subjects';
+    setLabels(previous => ({ ...previous, [group]: [...previous[group], label] }));
+    update(key, label.id);
+    setAddition(null);
   }
 
-  const subjects = taxonomy?.subjects ?? [];
-  const topics = taxonomy?.topics.filter(topic => topic.subject_id === draft.subject_id) ?? [];
-
-  return <form aria-labelledby="classification-title" onSubmit={event => { event.preventDefault(); void save(); }}>
+  const canSave = !addition && !incompatibleTopic && Object.keys(changes).length > 0;
+  const currentLabel = key => {
+    if (!record || !record[key]) return '';
+    if (key === 'tags') return record.tags.join(', ');
+    if (key === 'topic_id') return availableTopics.find(topic => topic.id === record[key])?.name;
+    return options[key].find(option => option.id === record[key])?.name;
+  };
+  const currentOption = key => key !== 'tags' && options[key].some(option => option.id === record?.[key])
+    ? optionValue(record[key]) : '';
+  return <form aria-label={batch ? 'Batch classification' : 'Classification'} className={className}
+    onSubmit={event => { event.preventDefault(); if (canSave && !disabled) void save(changes); }}>
     <fieldset disabled={disabled} className="min-w-0 space-y-3">
-      <legend id="classification-title" className="mb-3 font-semibold">Classification</legend>
-      <div className="grid sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-4">
-        <SelectField label="Type" value={draft.kind} options={recordTypes} onChange={value => update('kind', value)}
-          help={<ClassificationHelp label="Type" options={recordTypes} />} />
-        <SelectField label="Initial error type" value={draft.initial_error_type} options={initialErrorTypes}
-          onChange={value => update('initial_error_type', value)}
-          help={<ClassificationHelp label="Initial error type" options={initialErrorTypes}
-            intro="Your preliminary assessment. Choose Unspecified if you’re unsure. A confirmed diagnosis is recorded separately." />} />
+      <legend className="mb-3 font-semibold">{batch ? `Batch classification · ${batchCount} selected` : 'Classification'}</legend>
+      {batch && <p className="text-gray-600 dark:text-gray-300">Changing the subject requires setting or clearing any incompatible topic. Selected tags replace existing tags on the selected records.</p>}
+      <div className="grid gap-3 sm:grid-cols-2">
+        {fields.map(([key, label]) => <div key={key}>
+          <ChangeSelect label={label} options={options[key]} current={currentLabel(key)}
+            value={addition?.key === key ? 'add' : !own(changes, key) ? currentOption(key) : changes[key] === null ? 'clear'
+              : key === 'tags' ? 'tags-selected' : optionValue(changes[key])}
+            onChange={value => choose(key, value)}
+            onUndo={own(changes, key) && (batch || key === 'tags') ? () => {
+              if (addition?.key === key) setAddition(null);
+              update(key, undefined);
+            } : null}
+            canAdd={['subject_id', 'topic_id', 'tags'].includes(key)}
+            addDisabled={(key === 'subject_id' && !labels) || (key === 'topic_id' && (!labels || !effectiveSubject))}
+            tagCount={key === 'tags' && own(changes, 'tags') ? editableTags.length : 0}
+            help={!batch && key === 'kind' ? <ClassificationHelp label="Type" options={recordTypes} />
+              : !batch && key === 'initial_error_type' ? <ClassificationHelp label="Initial error type" options={initialErrorTypes}
+                intro="Your preliminary assessment. Leave the value unchanged if you are unsure." /> : null} />
+          {key === 'topic_id' && !effectiveSubject &&
+            <p className="mt-1 text-xs text-gray-600 dark:text-gray-300">Choose a subject before adding a topic.</p>}
+          {addition?.key === key && <div className="mt-2">
+            <label>{key === 'tags' ? 'Tag name' : `${label} name`}
+              <input className={control} autoFocus value={addition.name}
+                onChange={event => setAddition({ key, name: event.target.value })}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void add(); }
+                }} />
+            </label>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button type="button" className={secondary} disabled={!addition.name.trim()} onClick={() => void add()}>
+                {key === 'tags' ? 'Add tag' : 'Create label'}
+              </button>
+              <button type="button" className={secondary} onClick={() => setAddition(null)}>Cancel</button>
+            </div>
+          </div>}
+          {key === 'tags' && editableTags.length > 0 && <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Selected tags">
+            {editableTags.map(tag => <li key={tag} className="max-w-full">
+              <button type="button" className="rounded-md bg-blue-50 dark:bg-gray-700 px-2 py-1 text-xs wrap-anywhere"
+                aria-label={`Remove tag ${tag}`} disabled={editableTags.length === 1}
+                title={editableTags.length === 1 ? 'Choose Clear to remove all tags' : undefined}
+                onClick={() => update('tags', editableTags.filter(name => name !== tag))}>{tag} ×</button>
+            </li>)}
+          </ul>}
+        </div>)}
       </div>
-      <div className="grid sm:grid-cols-2 gap-4">
-        <div>
-          <SelectField label="Subject" value={draft.subject_id} options={subjects} onChange={chooseSubject} disabled={!taxonomy} />
-          <button type="button" disabled={!taxonomy} className="mt-2 underline disabled:opacity-50"
-            onClick={() => setNewLabel({ field: 'subject_id', name: '' })}>New subject</button>
-        </div>
-        <div>
-          <SelectField label="Topic" value={draft.topic_id} options={topics}
-            onChange={value => update('topic_id', value)} disabled={!taxonomy || !draft.subject_id} />
-          <button type="button" disabled={!taxonomy || !draft.subject_id} className="mt-2 underline disabled:opacity-50"
-            onClick={() => setNewLabel({ field: 'topic_id', name: '' })}>New topic</button>
-        </div>
-      </div>
-
-      {loadError && <p role="alert">Couldn’t load subjects and topics. <button type="button" className="underline"
-        onClick={() => { setLoadError(false); setRetry(value => value + 1); }}>Retry labels</button></p>}
-      {!taxonomy && !loadError && <p role="status">Loading subjects and topics…</p>}
-
-      {newLabel && <div className="rounded-md border border-gray-200 dark:border-gray-700 p-3">
-        <label>
-          {newLabel.field === 'subject_id' ? 'Subject name' : 'Topic name'}
-          <input className={control} autoFocus value={newLabel.name}
-            onChange={event => setNewLabel({ ...newLabel, name: event.target.value })}
-            onKeyDown={event => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void addLabel(); }
-            }} />
-        </label>
-        <div className="flex gap-2 mt-2">
-          <button type="button" className={secondary} disabled={!newLabel.name.trim()} onClick={() => void addLabel()}>Create label</button>
-          <button type="button" className={secondary} onClick={() => setNewLabel(null)}>Cancel</button>
-        </div>
-      </div>}
-
-      <div>
-        <div className="flex items-end gap-2">
-          <label className="min-w-0 flex-1">
-            New tag
-            <input className={control} value={tag} onChange={event => setTag(event.target.value)}
-              onKeyDown={event => {
-                if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); addTag(); }
-              }} />
-          </label>
-          <button type="button" className={`${secondary} shrink-0`} onClick={addTag} disabled={!tag.trim()}>Add tag</button>
-        </div>
-        {draft.tags.length > 0 && <ul className="flex flex-wrap gap-2 mt-3" aria-label="Tags">
-          {draft.tags.map(name => <li key={name} className="max-w-full">
-            <button type="button" className={`${secondary} wrap-anywhere text-left`} aria-label={`Remove tag ${name}`}
-              onClick={() => update('tags', draft.tags.filter(value => value !== name))}>{name} ×</button>
-          </li>)}
-        </ul>}
-      </div>
-      <button type="submit" disabled={!canSave || busy} className="rounded-md bg-blue-600 text-white px-4 py-2 disabled:opacity-50">
-        Save classification
+      {incompatibleTopic && <p role="alert">Choose a topic for the selected subject or clear the topic.</p>}
+      {(loadError || tagError) && <p role="alert">
+        {loadError ? 'Couldn’t load subjects and topics. ' : 'Couldn’t load existing tags. '}
+        <button type="button" className="underline" onClick={() => { setLoadError(false); setTagError(false); setRetry(n => n + 1); }}>Retry</button>
+      </p>}
+      {!labels && !loadError && <p role="status">Loading subjects and topics…</p>}
+      <button type="submit" disabled={!canSave} className="rounded-md bg-blue-600 text-white px-4 py-2 disabled:opacity-50">
+        {batch ? 'Save batch classification' : 'Save classification'}
       </button>
     </fieldset>
   </form>;

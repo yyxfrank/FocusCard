@@ -143,7 +143,7 @@ export function createMistakeRecordsApi(client, userId) {
       return readRecord(client.rpc('mb_save_record_classification', {
         p_id: record.id, p_expected_revision: record.revision,
         p_kind: draft.kind || null, p_initial_error_type: draft.initial_error_type || null,
-        p_subject_id: draft.subject_id || null, p_topic_id: draft.topic_id || null, p_tags: draft.tags,
+        p_subject_id: draft.subject_id || null, p_topic_id: draft.topic_id || null, p_tags: draft.tags ?? [],
       }), record.id, signal);
     },
 
@@ -153,6 +153,19 @@ export function createMistakeRecordsApi(client, userId) {
         readLabels('mb_topics', 'id,name,subject_id', signal),
       ]);
       return { subjects, topics };
+    },
+
+    async tagOptions(signal) {
+      const tags = new Set();
+      const limit = 500;
+      for (let offset = 0; ; offset += limit) {
+        const query = client.from('mb_records').select('tags').eq('user_id', userId)
+          .not('published_at', 'is', null).neq('tags', '{}').order('id')
+          .range(offset, offset + limit - 1).abortSignal(withTimeout(signal));
+        const { data } = await run(query, signal);
+        for (const row of data) for (const tag of row.tags) tags.add(tag);
+        if (data.length < limit) return [...tags].sort((a, b) => a.localeCompare(b));
+      }
     },
 
     async createLabel(name, subjectId, signal) {
