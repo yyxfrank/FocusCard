@@ -491,15 +491,20 @@ ending notices.
 (`tbyyaudfhsrsiqulzuvb`) reports PostgreSQL 17.12 and 11 applied
 migrations. Read-only queries confirmed RLS, the deployed Storage
 policies, effective RPC grants, a private 30 MiB bucket with
-versioning disabled, and zero file settings rows. The authenticated
-CLI prepared two disposable accounts for the gated preflight.
-`node --test tests/hosted/mistake-files.mjs` passed five preflight
-tests and skipped the gated lifecycle suite. It verified fail-closed
-reservations, standard upload rejection while disabled, private
-visibility, a 7,340,456-byte standard PDF upload using the
-administrative timing client, and hosted type and size rejection.
-The test removed its disposable objects and accounts. The admin
-transfer verifies bucket behavior separately from the user policy.
+versioning disabled, and zero file settings rows. The current
+preflight suite in `tests/hosted/mistake-files.mjs` runs one outer
+test with three subtests when `FOCUSCARD_STAGING_VERIFICATION` is not
+`enabled`: it rejects reservations and standard uploads while
+settings are absent for both signed-in users, rejects signed-out
+reservations and uploads, verifies owner-scoped RPCs hide unknown IDs
+from both accounts and `mb_files` returns no foreign rows, and
+requires the write-lock trigger to reject a Storage metadata commit
+without a pending reservation even when RLS is bypassed. It creates
+two disposable accounts and removes their exact objects and accounts.
+The last subtest depends on
+`202612250002_mistake_book_file_write_lock.sql`, so the hosted
+preflight must be rerun after that migration is deployed. The gated
+lifecycle suite remains skipped until activation.
 
 **Local follow-up.** `202612250002_mistake_book_file_write_lock.sql`
 uses a Storage metadata trigger and the existing deletion RPC row

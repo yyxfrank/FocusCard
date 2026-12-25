@@ -55,6 +55,26 @@ function command(name, args) {
     commit;`).then(JSON.parse);
 }
 
+function startCommand(name, args) {
+  const session = spawn(psql, cli, { stdio: ['pipe', 'pipe', 'inherit'] });
+  const exited = once(session, 'exit');
+  const lines = createInterface({ input: session.stdout });
+  const output = [];
+  const done = (async () => {
+    for await (const line of lines) if (line.trim()) output.push(line.trim());
+    const [code] = await exited;
+    assert.equal(code, 0, `mb_${name} must succeed`);
+    return JSON.parse(output.at(-1));
+  })();
+  done.catch(() => {});
+  session.stdin.end(`begin;
+    set local role authenticated;
+    set local request.jwt.claim.sub = '${owner}';
+    select row_to_json(f) from public.mb_${name}(${args}) f;
+    commit;\n`);
+  return { done, stop: () => session.kill() };
+}
+
 function reserve() {
   return command('reserve_file', `'${randomUUID()}'::uuid, 'record_image', 'image/png', ${png.length}`);
 }
@@ -187,6 +207,54 @@ test('Storage HTTP metadata commits synchronize with the deletion RPC', async t 
     assert.equal(tombstone.charged_bytes, 0);
     assert.deepEqual(await command('begin_file_delete', `'${file.id}'`), tombstone);
     assert.deepEqual(await command('finish_file_delete', `'${file.id}'`), tombstone);
+  });
+
+  await t.test('upload trigger blocked by deletion lock rejects the write after deletion commits', async t => {
+    const file = await reserve();
+    await sql(`create function storage_race_test.pause_pending_delete()
+      returns trigger language plpgsql as $$
+    begin
+      perform pg_advisory_xact_lock(tg_argv[0]::bigint);
+      return new;
+    end;
+    $$;
+    create trigger aa_test_pause_pending_delete before update on public.mb_files
+      for each row when (
+        old.user_id = '${owner}'::uuid and old.id = '${file.id}'::uuid
+        and old.state = 'pending' and new.state = 'deleting'
+      )
+      execute function storage_race_test.pause_pending_delete('91233');`);
+    t.after(async () => {
+      await sql(`drop trigger if exists aa_test_pause_pending_delete on public.mb_files;
+        drop function if exists storage_race_test.pause_pending_delete();`);
+    });
+
+    const gate = await holdLock(91233);
+    const deletion = startCommand('begin_file_delete', `'${file.id}'`);
+    let uploadResponse;
+    try {
+      try {
+        // The deletion RPC has taken FOR UPDATE and is paused before its UPDATE commits.
+        const deletePid = await blockedBy(gate.pid);
+        uploadResponse = upload(file);
+        // The Storage trigger must now wait for FOR SHARE on the same pending row.
+        await blockedBy(deletePid);
+      } finally {
+        await gate.release();
+      }
+      const deleting = await deletion.done;
+      assert.equal(deleting.state, 'deleting');
+      assert.equal(deleting.charged_bytes, limit);
+      const rejected = await uploadResponse;
+      assert.equal(rejected.ok, false);
+      const error = await rejected.json();
+      assert.equal(error.code, 'AccessDenied');
+      assert.equal(error.message, 'No pending reservation for this object');
+      assert.equal(await sql(`select count(*) from storage.objects where bucket_id = '${bucket}' and name = '${file.object_key}'`), '0');
+    } finally {
+      deletion.stop();
+      if (uploadResponse) await uploadResponse.catch(() => {});
+    }
   });
 
   await t.test('lost acknowledgements recover by UUID and unfinished Storage writes stay unavailable', async () => {
