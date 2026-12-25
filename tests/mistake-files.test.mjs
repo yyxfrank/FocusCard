@@ -9,7 +9,8 @@ const alice = randomUUID();
 const bob = randomUUID();
 const byteLimit = 10485760;
 const bucket = 'mistake-book';
-const readOperations = ['storage.object.get_authenticated', 'object.get_authenticated_info'];
+const readOperations = ['storage.object.get_authenticated', 'object.get_authenticated_info',
+  'storage.s3.object.get', 'storage.s3.object.info'];
 
 test('Mistake Book private file lifecycle and Storage rules', async t => {
   const db = new PGlite();
@@ -22,6 +23,7 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     await db.exec(user ? 'set role authenticated' : 'set role anon');
   };
   const command = async (name, id) => (await sql(`select * from public.mb_${name}($1)`, [id]))[0];
+  const resolveDownload = id => sql('select * from public.mb_resolve_file_download($1)', [id]);
   const reserve = async (id, size = 20, type = 'image/png', purpose = 'record_image') =>
     (await sql('select * from public.mb_reserve_file($1, $2, $3, $4)', [id, purpose, type, size]))[0];
   const put = (key, owner = alice, metadata = { mimetype: 'image/png', size: 20 }, target = bucket) =>
@@ -45,7 +47,7 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
   const migrations = new URL('../supabase/migrations/', import.meta.url);
   for (const name of ['202612230001_mistake_book_foundation', '202612230002_mistake_book_record_commands',
     '202612250001_mistake_book_private_files', '202612250002_mistake_book_file_write_lock',
-    '202612250003_mistake_book_file_read_operations']) {
+    '202612250003_mistake_book_file_read_operations', '202612250004_mistake_book_file_download_proxy']) {
     await db.exec(await readFile(new URL(name + '.sql', migrations), 'utf8'));
   }
   // Model a project with legacy policies that permit operations in other buckets.
@@ -67,6 +69,7 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     await as(null, 'object.upload');
     await assert.rejects(reserve(id), { code: '42501' });
     await assert.rejects(sql('select * from public.mb_files'), { code: '42501' });
+    await assert.rejects(resolveDownload(id), { code: '42501' });
     await assert.rejects(put(`${alice}/${id}/original.png`), { code: '42501' });
     await db.exec(`reset role;
       insert into mb_private.file_settings(quota_bytes, max_pending)
@@ -133,6 +136,7 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
       await as(alice, operation);
       assert.deepEqual(await object(key), []);
     }
+    assert.deepEqual(await resolveDownload(id), []);
     const ready = await command('finalize_file', id);
     assert.equal(ready.state, 'ready');
     assert.equal(ready.charged_bytes, 20);
@@ -141,11 +145,20 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     assert.equal((await reserve(randomUUID())).charged_bytes, byteLimit);
   });
 
-  await t.test('allows ready object metadata and downloads only for the owner', async () => {
+  await t.test('resolves only the ready owner file and denies all direct Storage reads', async () => {
+    await as(bob);
+    assert.deepEqual(await resolveDownload(id), []);
+    await as(alice);
+    assert.deepEqual(await resolveDownload(id), [{ object_key: key, media_type: 'image/png', expected_bytes: 20 }]);
+    await db.exec('reset role');
+    await sql('update storage.objects set metadata = null where bucket_id = $1 and name = $2', [bucket, key]);
+    await as(alice);
+    assert.deepEqual(await resolveDownload(id), []);
+    await db.exec('reset role');
+    await sql('update storage.objects set metadata = $1 where bucket_id = $2 and name = $3',
+      [{ mimetype: 'image/png', size: 20 }, bucket, key]);
     for (const operation of readOperations) {
-      await as(alice, operation);
-      assert.deepEqual(await object(key), [{ name: key, metadata: { mimetype: 'image/png', size: 20 } }]);
-      for (const user of [bob, null]) {
+      for (const user of [alice, bob, null]) {
         await as(user, operation);
         assert.deepEqual(await object(key), []);
       }
@@ -160,12 +173,14 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     assert.deepEqual(await sql('update storage.objects set metadata = null where bucket_id = $1 returning name', [bucket]), []);
     await as(alice, 'object.delete_many');
     assert.deepEqual(await sql('delete from storage.objects where bucket_id = $1 returning name', [bucket]), []);
+    assert.equal((await resolveDownload(id)).length, 1);
   });
 
   await t.test('keeps charges during deletion, then tombstones once after verified absence', async () => {
     await as(alice);
     await assert.rejects(command('finish_file_delete', id), { code: '55000' });
     const deleting = await command('begin_file_delete', id);
+    assert.deepEqual(await resolveDownload(id), []);
     assert.equal(deleting.state, 'deleting');
     assert.equal(deleting.charged_bytes, 20);
     assert.deepEqual(await command('begin_file_delete', id), deleting);
@@ -182,6 +197,7 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     assert.equal((await command('finish_file_delete', id)).state, 'deleting');
     assert.deepEqual(await sql('delete from storage.objects where bucket_id = $1 returning name', [bucket]), [{ name: key }]);
     const deleted = await command('finish_file_delete', id);
+    assert.deepEqual(await resolveDownload(id), []);
     assert.equal(deleted.state, 'deleted');
     assert.equal(deleted.charged_bytes, 0);
     assert.deepEqual(await command('finish_file_delete', id), deleted);

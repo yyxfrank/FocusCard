@@ -162,6 +162,47 @@ function keyFor(account, id, extension = 'png') {
   return `${account.id}/${id}/original.${extension}`;
 }
 
+// Use the identical URL and token before and after deletion. A nonce here
+// would hide a proxy or gateway cache that serves previously authorized bytes.
+async function proxyRead(account, id, status, { method = 'GET', range } = {}) {
+  const headers = { apikey: process.env.FOCUSCARD_STAGING_PUBLISHABLE_KEY };
+  if (account) headers.Authorization = `Bearer ${account.token}`;
+  if (range) headers.Range = range;
+  const response = await fetch(`${stageUrl}/functions/v1/mistake-file-download/${id}`, {
+    method, headers, redirect: 'error', signal: AbortSignal.timeout(60_000),
+  });
+  const details = JSON.stringify({
+    method, status: response.status, id: response.headers.get('sb-request-id'),
+    cache: response.headers.get('cf-cache-status'), age: response.headers.get('age'),
+  });
+  assert.equal(response.status, status, details);
+  assert.match(response.headers.get('cache-control') ?? '', /\bno-store\b/i, details);
+  assert.match(response.headers.get('cache-control') ?? '', /\bprivate\b/i, details);
+  assert.ok(!['HIT', 'STALE', 'UPDATING', 'REVALIDATED'].includes(response.headers.get('cf-cache-status')), details);
+  assert.ok(!(Number(response.headers.get('age')) > 0), details);
+  if (status >= 400) assert.equal((await response.arrayBuffer()).byteLength, 0, details);
+  return response;
+}
+
+async function verifyReadyReads(account, file, bytes) {
+  const info = await proxyRead(account, file.id, 200, { method: 'HEAD' });
+  assert.equal(Number(info.headers.get('content-length')), bytes.length);
+  assert.equal(info.headers.get('content-type'), file.media_type);
+  const full = await proxyRead(account, file.id, 200);
+  assert.ok(Buffer.from(await full.arrayBuffer()).equals(bytes), 'Proxy must return exact original bytes');
+  const partial = await proxyRead(account, file.id, 206, { range: 'bytes=0-7' });
+  assert.equal(partial.headers.get('content-range'), `bytes 0-7/${bytes.length}`);
+  assert.deepEqual(Buffer.from(await partial.arrayBuffer()), bytes.subarray(0, 8));
+  const denied = ['403', '404', 'NoSuchKey', 'AccessDenied', 'Unauthorized'];
+  allowedError(await account.bucket.info(file.object_key), denied, 'Direct owner info');
+  allowedError(await account.bucket.download(file.object_key), denied, 'Direct owner download');
+  const direct = await fetch(`${stageUrl}/storage/v1/object/authenticated/${bucketName}/${file.object_key}`, {
+    headers: { apikey: process.env.FOCUSCARD_STAGING_PUBLISHABLE_KEY, Authorization: `Bearer ${account.token}` },
+  });
+  await direct.body?.cancel();
+  assert.ok([400, 403, 404].includes(direct.status), `Explicit authenticated route returned ${direct.status}`);
+}
+
 function startSlowUpload(account, key) {
   const directUrl = `https://${stageRef}.storage.supabase.co/storage/v1/object/${bucketName}/${key}`;
   const upload = request(directUrl, {
@@ -254,11 +295,9 @@ if (downloadDiagnostic) {
       assert.equal(object.metadata.contentEncoding ?? 'identity', 'identity');
     }
 
-    const downloaded = success(ownerDownload, 'Owner download');
-    assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()), png);
+    await verifyReadyReads(owner, ready, png);
     const adminDownloaded = success(adminDownload, 'Admin download');
     assert.deepEqual(Buffer.from(await adminDownloaded.arrayBuffer()), png);
-    success(ownerInfo, 'Owner info');
     success(adminInfo, 'Admin info');
   });
 }
@@ -362,21 +401,22 @@ test('FocusCard-Staging authenticated file lifecycle', { skip: !activate }, asyn
     assert.ok(upload.error && alice.dropReply === null, 'Lose the successful JWT upload response');
     allowedError(await alice.bucket.download(key), denied, 'Pending object is private');
     allowedError(await alice.bucket.info(key), denied, 'Pending object metadata is private');
+    await proxyRead(alice, id, 404);
     alice.dropReply = (url, method) => method === 'POST' && url.includes('/rpc/mb_finalize_file');
     const finalized = await command(alice, 'finalize_file', id);
     assert.ok(finalized.error && alice.dropReply === null, 'Lose the successful finalization response');
     image = success(await command(alice, 'finalize_file', id), 'Replayed finalization');
     assert.equal(image.state, 'ready');
     assert.equal(image.charged_bytes, png.length);
-    const info = success(await captureStorage(() => alice.bucket.info(key)), 'Owner PNG metadata');
-    assert.equal(info.size, png.length);
-    assert.equal(info.contentType, blob.type);
-    const download = success(await captureStorage(() => alice.bucket.download(key)), 'Owner download');
-    assert.deepEqual(Buffer.from(await download.arrayBuffer()), png);
+    await verifyReadyReads(alice, image, png);
   });
 
   await t.test('blocks other users, signed-out reads, listing, signing, public URL, replace, copy and direct deletion', async () => {
     assert.ok(image, 'A ready fixture is required for policy tests');
+    for (const method of ['GET', 'HEAD']) {
+      await proxyRead(bob, id, 404, { method });
+      await proxyRead(null, id, 401, { method });
+    }
     for (const bucket of [bob.bucket, anonBucket]) {
       allowedError(await bucket.download(key), denied, 'Non-owner download');
       allowedError(await bucket.info(key), denied, 'Non-owner metadata');
@@ -395,7 +435,7 @@ test('FocusCard-Staging authenticated file lifecycle', { skip: !activate }, asyn
     const directDelete = await alice.bucket.remove([key]);
     if (directDelete.error) allowedError(directDelete, denied, 'Direct delete');
     else assert.deepEqual(directDelete.data, []);
-    const download = success(await captureStorage(() => alice.bucket.download(key)), 'Object after direct delete attempt');
+    const download = await proxyRead(alice, id, 200);
     assert.deepEqual(Buffer.from(await download.arrayBuffer()), png);
   });
 
@@ -428,12 +468,7 @@ test('FocusCard-Staging authenticated file lifecycle', { skip: !activate }, asyn
     success(await captureStorage(() => bob.bucket.upload(pdfKey, pdf, { upsert: false })), 'Standard PDF upload');
     pdfFile = success(await command(bob, 'finalize_file', pdfId), 'Finalize PDF');
     assert.equal(pdfFile.charged_bytes, pdf.size);
-    const info = success(await captureStorage(() => bob.bucket.info(pdfKey)), 'Owner PDF metadata');
-    assert.equal(info.size, pdf.size);
-    assert.equal(info.contentType, pdf.type);
-    const stored = success(await captureStorage(() => bob.bucket.download(pdfKey)), 'Download PDF');
-    assert.ok(Buffer.from(await stored.arrayBuffer()).equals(Buffer.from(await pdf.arrayBuffer())),
-      'Downloaded PDF bytes must match the upload');
+    await verifyReadyReads(bob, pdfFile, Buffer.from(await pdf.arrayBuffer()));
   });
 
   await t.test('rejects a late upload, recovers a lost deletion reply and releases quota after absence', async () => {
@@ -452,9 +487,14 @@ test('FocusCard-Staging authenticated file lifecycle', { skip: !activate }, asyn
       ]));
       assert.equal(deleting[0][1].state, 'deleting');
       assert.equal(deleting[1][1].state, 'deleting');
-      // Replay the successful PNG URL for comparison. A CDN hit may still serve the bytes.
-      const replay = await captureStorage(() => alice.bucket.download(key));
-      t.diagnostic(`Deleting PNG download using the original URL (observation only) ${storageDiagnostics(replay)}`);
+      for (const [account, file] of [[alice, image], [bob, pdfFile]]) {
+        await Promise.all([
+          proxyRead(account, file.id, 404),
+          proxyRead(account, file.id, 404, { method: 'HEAD' }),
+          proxyRead(account, file.id, 404, { range: 'bytes=0-7' }),
+        ]);
+        allowedError(await account.bucket.download(file.object_key), denied, 'Direct replay while deleting');
+      }
 
       const freshReads = await Promise.all([
         ['PNG download', () => alice.bucket.download(key, { cacheNonce: randomUUID() }, { cache: 'no-store' })],
@@ -486,6 +526,7 @@ test('FocusCard-Staging authenticated file lifecycle', { skip: !activate }, asyn
         const tombstone = success(await command(account, 'finish_file_delete', file.id), 'Tombstone');
         assert.equal(tombstone.state, 'deleted');
         assert.equal(tombstone.charged_bytes, 0);
+        if (file.id === id || file.id === pdfFile.id) await proxyRead(account, file.id, 404);
       }
       inFlight.finish();
       const fate = await inFlight.response;

@@ -8,3 +8,7 @@ verify_jwt = false
 # Supports current Supabase signing keys. The handler verifies every user JWT
 # with auth.getUser before reading the supplied key or calling any AI provider.
 verify_jwt = false
+
+[functions.mistake-file-download]
+# Verify each bearer token with Auth and the caller-scoped database RPC.
+verify_jwt = false

@@ -9,6 +9,7 @@ import { test } from 'node:test';
 import { setTimeout as wait } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { png, smallPdfWithPadding } from './file-fixtures.mjs';
+import { createDownloadHandler } from '../../supabase/functions/mistake-file-download/handler.mjs';
 
 const { StorageClient } = createRequire(new URL('../../focuscards-web/package.json', import.meta.url))('@supabase/storage-js');
 
@@ -137,7 +138,7 @@ test('Mistake Book Storage HTTP lifecycle', async t => {
   const migrations = new URL('../../supabase/migrations/', import.meta.url);
   for (const id of ['202612230001_mistake_book_foundation', '202612230002_mistake_book_record_commands',
     '202612250001_mistake_book_private_files', '202612250002_mistake_book_file_write_lock',
-    '202612250003_mistake_book_file_read_operations']) {
+    '202612250003_mistake_book_file_read_operations', '202612250004_mistake_book_file_download_proxy']) {
     await sql(await readFile(new URL(id + '.sql', migrations), 'utf8'));
   }
 
@@ -277,7 +278,30 @@ test('Mistake Book Storage HTTP lifecycle', async t => {
     assert.equal((await command('finish_file_delete', `'${file.id}'`)).state, 'deleted');
   });
 
-  await t.test('the owner can read ready PNG and PDF bytes and metadata through the Storage SDK', async () => {
+  await t.test('the proxy alone serves ready PNG and PDF bytes and revokes identical URLs', async () => {
+    // The standalone Storage fixture has no Auth or PostgREST gateways.
+    // Supply their local equivalents and use real PostgreSQL and HTTP Storage.
+    const token = jwt('authenticated');
+    const proxy = createDownloadHandler({
+      url: storage.origin, publicKey: 'local', secretKey: jwt('service_role', null),
+    }, async (input, options) => {
+      const target = new URL(input);
+      if (target.pathname.startsWith('/storage/v1/')) {
+        target.pathname = target.pathname.slice('/storage/v1'.length);
+        return fetch(target, options);
+      }
+      if (options.headers.authorization !== `Bearer ${token}`) return new Response(null, { status: 401 });
+      if (target.pathname === '/auth/v1/user') return Response.json({ id: owner, role: 'authenticated' });
+      assert.equal(target.pathname, '/rest/v1/rpc/mb_resolve_file_download');
+      const { p_id } = JSON.parse(options.body);
+      assert.match(p_id, /^[0-9a-f-]{36}$/);
+      const resolved = await sql(`begin;
+        set local role authenticated;
+        set local request.jwt.claim.sub = '${owner}';
+        select row_to_json(f) from public.mb_resolve_file_download('${p_id}') f;
+        commit;`);
+      return Response.json(resolved ? [JSON.parse(resolved)] : []);
+    });
     const ownerBucket = new StorageClient(storage.origin, { Authorization: `Bearer ${jwt('authenticated')}` }).from(bucket);
     const foreignBucket = new StorageClient(storage.origin,
       { Authorization: `Bearer ${jwt('authenticated', foreignUser)}` }).from(bucket);
@@ -296,13 +320,17 @@ test('Mistake Book Storage HTTP lifecycle', async t => {
       assert.equal(ready.state, 'ready');
       assert.equal(ready.charged_bytes, blob.size);
 
-      const info = await ownerBucket.info(key);
-      assert.ifError(info.error);
-      assert.equal(info.data.size, blob.size);
-      assert.equal(info.data.contentType, blob.type);
-      for (const otherBucket of [foreignBucket, signedOutBucket]) {
-        assert.ok((await otherBucket.info(key)).error, 'Only the owner can read metadata');
-        assert.ok((await otherBucket.download(key)).error, 'Only the owner can download bytes');
+      const read = (method = 'GET', extra = {}) => proxy(new Request(
+        `${storage.origin}/mistake-file-download/${ready.id}`,
+        { method, headers: { Authorization: `Bearer ${token}`, ...extra } },
+      ));
+      const info = await read('HEAD');
+      assert.equal(info.status, 200);
+      assert.equal(Number(info.headers.get('content-length')), blob.size);
+      assert.equal(info.headers.get('content-type'), blob.type);
+      for (const direct of [ownerBucket, foreignBucket, signedOutBucket]) {
+        assert.ok((await direct.info(key)).error, 'Direct metadata is denied');
+        assert.ok((await direct.download(key)).error, 'Direct Storage downloads are denied');
       }
       const listing = await ownerBucket.list(owner);
       assert.ifError(listing.error);
@@ -311,12 +339,18 @@ test('Mistake Book Storage HTTP lifecycle', async t => {
 
       const directDelete = await ownerBucket.remove([key]);
       if (!directDelete.error) assert.deepEqual(directDelete.data, []);
-      const downloaded = await ownerBucket.download(key);
-      assert.ifError(downloaded.error);
-      assert.ok(Buffer.from(await downloaded.data.arrayBuffer()).equals(Buffer.from(await blob.arrayBuffer())),
+      const downloaded = await read();
+      assert.equal(downloaded.status, 200);
+      assert.ok(Buffer.from(await downloaded.arrayBuffer()).equals(Buffer.from(await blob.arrayBuffer())),
         'Owner download after the denied direct delete must match the upload exactly');
+      const partial = await read('GET', { Range: 'bytes=0-7' });
+      assert.equal(partial.status, 206);
+      assert.deepEqual(await partial.arrayBuffer(), await blob.slice(0, 8).arrayBuffer());
 
       assert.equal((await command('begin_file_delete', id)).state, 'deleting');
+      assert.equal((await read()).status, 404);
+      assert.equal((await read('HEAD')).status, 404);
+      assert.equal((await read('GET', { Range: 'bytes=0-7' })).status, 404);
       assert.ok((await ownerBucket.info(key)).error, 'Deleting metadata is private');
       assert.ok((await ownerBucket.download(key)).error, 'Previously downloaded bytes are private while deleting');
       assert.ifError((await ownerBucket.remove([key])).error);
