@@ -3,14 +3,15 @@ import { useEffect, useId, useState } from 'react';
 const control = 'block w-full mt-1 rounded-md border border-gray-300 bg-white p-2 text-sm dark:border-gray-600 dark:bg-gray-900';
 const primary = 'rounded-md bg-blue-600 px-4 py-2 text-white disabled:opacity-50';
 const normalized = value => value.trim().toLowerCase();
+const contextValue = choice => choice?.mode === 'existing' ? `id:${choice.id}` : choice?.mode ?? '';
 
 function ContextSelect({ label, value, onChange, options, disabled, mode, newName, onNewNameChange,
-  newNameLabel, addLabel, canAdd, addDisabled, hint }) {
+  newNameLabel, addLabel, canAdd, addDisabled, hint, placeholder = 'Not set' }) {
   const id = useId();
   return <div className="min-w-0 text-sm">
     <label htmlFor={id} className="block">{label}</label>
     <select id={id} className={`${control} mt-1`} value={value} disabled={disabled} onChange={event => onChange(event.target.value)}>
-      <option value="">Not set</option>
+      <option value="">{placeholder}</option>
       {options.map(option => <option key={option.id} value={`id:${option.id}`}>
         {option.name}{option.archived_at ? ' (archived)' : ''}
       </option>)}
@@ -26,12 +27,13 @@ function ContextSelect({ label, value, onChange, options, disabled, mode, newNam
   </div>;
 }
 
-export default function AcademicContext({ api, record, disabled, save, openLibrary, clearFeedback }) {
+export default function AcademicContext({ api, record, batchCount, disabled, save, openLibrary, clearFeedback, className }) {
+  const batch = batchCount != null;
   const [options, setOptions] = useState(null);
   const [loadError, setLoadError] = useState(false);
   const [retry, setRetry] = useState(0);
-  const [year, setYear] = useState(() => record.academic_year_id ? { mode: 'existing', id: record.academic_year_id } : null);
-  const [course, setCourse] = useState(() => record.course_id ? { mode: 'existing', id: record.course_id } : null);
+  const [year, setYear] = useState(() => record?.academic_year_id ? { mode: 'existing', id: record.academic_year_id } : null);
+  const [course, setCourse] = useState(() => record?.course_id ? { mode: 'existing', id: record.course_id } : null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -53,9 +55,9 @@ export default function AcademicContext({ api, record, disabled, save, openLibra
   const effectiveYearId = year?.mode === 'existing' ? year.id : matchedYear?.id ?? null;
   const hasYearSelection = Boolean(effectiveYearId) || (year?.mode === 'new' && yearName.length > 0);
   const courseOptions = effectiveYearId ? allCourses.filter(item => item.year_id === effectiveYearId) : [];
-  const savedYear = years.find(item => item.id === record.academic_year_id)
-    ?? years.find(item => item.id === allCourses.find(course => course.id === record.course_id)?.year_id);
-  const savedCourse = allCourses.find(item => item.id === record.course_id);
+  const savedYear = years.find(item => item.id === record?.academic_year_id)
+    ?? years.find(item => item.id === allCourses.find(course => course.id === record?.course_id)?.year_id);
+  const savedCourse = allCourses.find(item => item.id === record?.course_id);
   const contextLabel = [savedYear?.name, savedCourse?.name].filter(Boolean).join(' / ');
 
   function changeYear(next) {
@@ -66,6 +68,8 @@ export default function AcademicContext({ api, record, disabled, save, openLibra
     setYear(next);
     setCourse(previous => {
       if (!previous) return previous;
+      if (next?.mode === 'clear') return null;
+      if (previous.mode === 'clear') return previous;
       if (next?.mode === 'new' && !nextExisting) return null;
       if (previous.mode !== 'existing') return null;
       const current = allCourses.find(item => item.id === previous.id);
@@ -76,6 +80,7 @@ export default function AcademicContext({ api, record, disabled, save, openLibra
   function chooseYear(value) {
     if (value === 'add') changeYear({ mode: 'new', name: '' });
     else if (value.startsWith('id:')) changeYear({ mode: 'existing', id: value.slice(3) });
+    else if (batch && value === 'clear') changeYear({ mode: 'clear' });
     else changeYear(null);
   }
 
@@ -83,15 +88,16 @@ export default function AcademicContext({ api, record, disabled, save, openLibra
     clearFeedback?.();
     if (value === 'add') setCourse({ mode: 'new', name: '' });
     else if (value.startsWith('id:')) setCourse({ mode: 'existing', id: value.slice(3) });
+    else if (batch && value === 'clear') setCourse({ mode: 'clear' });
     else setCourse(null);
   }
 
-  const savedYearId = record.academic_year_id ?? null;
-  const savedCourseId = record.course_id ?? null;
-  const yearChanged = year?.mode === 'new'
+  const savedYearId = record?.academic_year_id ?? null;
+  const savedCourseId = record?.course_id ?? null;
+  const yearChanged = batch ? year != null : year?.mode === 'new'
     ? !matchedYear || matchedYear.id !== savedYearId
     : (year?.id ?? null) !== savedYearId;
-  const courseChanged = course?.mode === 'new'
+  const courseChanged = batch ? course != null : course?.mode === 'new'
     ? !savedCourse || normalized(savedCourse.name) !== normalized(course.name)
       || (effectiveYearId != null && savedCourse.year_id !== effectiveYearId)
     : (course?.id ?? null) !== savedCourseId;
@@ -109,6 +115,10 @@ export default function AcademicContext({ api, record, disabled, save, openLibra
       courseId: course?.mode === 'existing' ? course.id : null,
       courseName: course?.mode === 'new' ? course.name.trim() : null,
     };
+    if (batch) {
+      await save({ ...payload, changeYear: yearChanged, changeCourse: courseChanged });
+      return;
+    }
     setSaving(true);
     try {
       const next = await save(payload);
@@ -131,11 +141,13 @@ export default function AcademicContext({ api, record, disabled, save, openLibra
     }
   }
 
-  return <form aria-label="Academic context" onSubmit={submit}>
+  return <form aria-label={batch ? 'Batch academic context' : 'Academic context'} className={className} onSubmit={submit}>
     <fieldset disabled={disabled || saving} className="min-w-0 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="academic-context-title" className="font-semibold">Academic Context</h2>
-        {(record.academic_year_id || record.course_id) && contextLabel && openLibrary && <button type="button"
+        <h2 id={batch ? undefined : 'academic-context-title'} className="font-semibold">
+          {batch ? `Batch Academic Context · ${batchCount} selected` : 'Academic Context'}
+        </h2>
+        {record && contextLabel && openLibrary && <button type="button"
           className="underline underline-offset-2" disabled={disabled || saving}
           onClick={() => openLibrary({ yearId: record.academic_year_id, courseId: record.course_id })}>
           {contextLabel} ↗
@@ -145,21 +157,26 @@ export default function AcademicContext({ api, record, disabled, save, openLibra
         <button type="button" className="underline" onClick={() => { setLoadError(false); setRetry(value => value + 1); }}>Retry</button>
       </p> : !options ? <p role="status">Loading academic context…</p> : <>
         <div className="grid gap-3 sm:grid-cols-2">
-          <ContextSelect label="Academic Year" value={year?.mode === 'new' ? 'new' : year?.mode === 'existing' ? `id:${year.id}` : ''}
+          <ContextSelect label="Academic Year" value={contextValue(year)} placeholder={batch ? 'No change' : 'Not set'}
             onChange={chooseYear} options={years} disabled={disabled || saving} mode={year?.mode}
             newName={year?.mode === 'new' ? year.name : ''}
             onNewNameChange={name => changeYear({ mode: 'new', name })}
             newNameLabel="New academic year name" addLabel="Add new academic year…" canAdd />
-          <ContextSelect label="Course" value={course?.mode === 'new' ? 'new' : course?.mode === 'existing' ? `id:${course.id}` : ''}
+          <ContextSelect label="Course" value={contextValue(course)}
+            placeholder={batch ? (hasYearSelection ? 'Keep courses in this year' : 'No change') : 'Not set'}
             onChange={chooseCourse} options={courseOptions} mode={course?.mode}
-            disabled={disabled || saving || (!hasYearSelection && course?.mode !== 'existing')}
+            disabled={disabled || saving || (batch ? year?.mode === 'clear' : (!hasYearSelection && course?.mode !== 'existing'))}
             newName={course?.mode === 'new' ? course.name : ''}
             onNewNameChange={name => { clearFeedback?.(); setCourse({ mode: 'new', name }); }}
             newNameLabel="New course name" addLabel="Add new course…" canAdd={hasYearSelection}
-            addDisabled={!hasYearSelection} hint={!hasYearSelection ? 'Choose an academic year first.' : null} />
+            addDisabled={!hasYearSelection} hint={batch && year?.mode === 'clear' ? 'Clearing the year also clears the course.'
+              : !hasYearSelection ? (batch ? 'Choose an academic year to assign a course.' : 'Choose an academic year first.')
+              : batch && !courseChanged ? 'Courses in other years will be cleared.' : null} />
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <button type="submit" className={primary} disabled={!canSave}>{saving ? 'Saving…' : 'Save academic context'}</button>
+          <button type="submit" className={primary} disabled={!canSave}>
+            {saving ? 'Saving…' : batch ? 'Save batch academic context' : 'Save academic context'}
+          </button>
         </div>
       </>}
     </fieldset>

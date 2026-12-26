@@ -829,6 +829,19 @@ existing RPC arguments, and record edits preserve legacy Subject and
 Topic values. Linked Resources uses Link course material to attach a
 document and Edit locator to update an existing citation.
 
+**Batch Academic Context follow-up.** Select records can assign or
+clear Academic Year and Course for up to 50 selected records. A year
+change keeps courses that belong to the selected year and clears other
+courses unless a replacement course is chosen. Clearing only the course
+keeps each record's year. The batch returns results per record and skips
+stale revisions. Batch classification shows the same Type and Initial
+error type help as Record Detail. Apply
+`202612260010_mistake_book_batch_academic_context.sql` after `202612260009`.
+`node --test tests/mistake-files.test.mjs` passed 20 tests. Three focused
+Edge tests passed for batch academic context, record organization, and
+single-record academic context. Web lint, build and `git diff --check`
+passed. The target database migration was not run.
+
 **Local verification.** `node --test tests/mistake-files.test.mjs`
 passed 19 tests, including legacy mapping, existing-category reuse, new
 year/course creation, duplicate prevention, failed-save rollback, owner

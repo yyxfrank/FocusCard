@@ -115,8 +115,8 @@ export default function RecordClassification({ api, record, batchCount, changes,
             } : null}
             canAdd={key === 'tags'}
             tagCount={key === 'tags' && own(changes, 'tags') ? editableTags.length : 0}
-            help={!batch && key === 'kind' ? <ClassificationHelp label="Type" options={recordTypes} />
-              : !batch && key === 'initial_error_type' ? <ClassificationHelp label="Initial error type" options={initialErrorTypes}
+            help={key === 'kind' ? <ClassificationHelp label="Type" options={recordTypes} />
+              : key === 'initial_error_type' ? <ClassificationHelp label="Initial error type" options={initialErrorTypes}
                 intro="Your preliminary assessment. Leave the value unchanged if you are unsure." /> : null} />
           {addition?.key === key && <div className="mt-2">
             <label>Tag name

@@ -213,6 +213,10 @@ function execute(tx, { pathname, searchParams: params }, body) {
     case '/rest/v1/rpc/mb_save_record_academic_context':
       return tx.query('select * from mb_save_record_academic_context($1,$2,$3,$4,$5,$6)',
         [body.p_id, body.p_expected_revision, body.p_year_id, body.p_year_name, body.p_course_id, body.p_course_name]);
+    case '/rest/v1/rpc/mb_batch_save_record_academic_context':
+      return tx.query('select mb_batch_save_record_academic_context($1,$2,$3,$4,$5,$6,$7) as scalar_result',
+        [JSON.stringify(body.p_records), body.p_change_year, body.p_year_id, body.p_year_name,
+          body.p_change_course, body.p_course_id, body.p_course_name]);
     case '/rest/v1/rpc/mb_course_records':
       return tx.query('select mb_course_records($1) as scalar_result', [body.p_course]);
     case '/rest/v1/rpc/mb_save_library_folder':

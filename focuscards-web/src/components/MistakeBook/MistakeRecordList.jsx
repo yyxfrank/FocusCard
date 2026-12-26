@@ -1,9 +1,11 @@
 import { memo, useEffect, useRef, useState } from 'react';
+import AcademicContext from './AcademicContext.jsx';
 import RecordClassification from './RecordClassification.jsx';
 import { RecordSearch } from './RecordOrganization.jsx';
 import { imageCaptureTitle } from '../../lib/mistakeBook/records.js';
 
 const timestamp = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const batchPanel = 'mb-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 text-sm';
 
 const RecordList = memo(function RecordList({ rows, openRecord, busy, selecting, selected, toggleRecord }) {
   return (
@@ -77,12 +79,15 @@ export default function MistakeRecordList({ title, view, api, filters, onSearch,
       const records = [...selected.values()];
       const results = action === 'classification'
         ? await api.batchClassify(records, changes, controller.signal)
-        : await api.batchArchive(records, action === 'archive', controller.signal);
-      const updatedLabel = { classification: 'Updated', archive: 'Archived', restore: 'Restored' }[action];
+        : action === 'academic'
+          ? await api.batchAcademicContext(records, changes, controller.signal)
+          : await api.batchArchive(records, action === 'archive', controller.signal);
+      const updatedLabel = { classification: 'Updated', academic: 'Academic context updated', archive: 'Archived', restore: 'Restored' }[action];
+      const failedLabel = action === 'academic' ? 'Failed — check academic context values' : 'Failed — check classification values';
       if (controller.signal.aborted) return;
       setOutcomes(results.map(result => {
         const record = selected.get(result.id);
-        return { ...result, updatedLabel, text: record.captured_text?.trim().slice(0, 80) || imageCaptureTitle(record) };
+        return { ...result, updatedLabel, failedLabel, text: record.captured_text?.trim().slice(0, 80) || imageCaptureTitle(record) };
       }));
       setSelected(new Map());
       setChanges({});
@@ -138,14 +143,16 @@ export default function MistakeRecordList({ title, view, api, filters, onSearch,
           <span>{view === 'archive' ? 'Return selected records to active lists.' : 'Move selected records to Archive.'}</span>
         </div>
         <RecordClassification api={api} batchCount={selected.size} changes={changes} setChanges={setChanges}
-          className="mb-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 text-sm"
+          className={batchPanel}
           disabled={locked || loading} save={patch => save('classification', patch)} />
+        <AcademicContext api={api} batchCount={selected.size} className={batchPanel}
+          disabled={locked || loading} save={draft => save('academic', draft)} />
       </>}
       {batchError && <p role="alert" className="mb-3 text-sm">{batchError}</p>}
       {outcomes.length > 0 && <div role="status" className="mb-3 rounded-lg border border-gray-200 dark:border-gray-700 p-3 text-sm">
         <p className="font-semibold">Batch results</p>
-        {outcomes.map(({ id, status, text, updatedLabel }) => <p className="mt-1 wrap-anywhere" key={id}>{text} · {
-          { updated: updatedLabel, stale: 'Stale — select the refreshed record to retry', failed: 'Failed — check classification values' }[status]
+        {outcomes.map(({ id, status, text, updatedLabel, failedLabel }) => <p className="mt-1 wrap-anywhere" key={id}>{text} · {
+          { updated: updatedLabel, stale: 'Stale — select the refreshed record to retry', failed: failedLabel }[status]
         }</p>)}
       </div>}
       {error && <div role="alert" className="mb-3 flex items-center justify-between gap-3 rounded-lg bg-red-50 dark:bg-red-950 p-4 text-sm text-red-800 dark:text-red-200">

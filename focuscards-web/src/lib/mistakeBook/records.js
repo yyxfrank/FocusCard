@@ -123,6 +123,15 @@ export function createMistakeRecordsApi(client, userId) {
       return runBatch(query, records, signal);
     },
 
+    batchAcademicContext(records, draft, signal) {
+      const query = client.rpc('mb_batch_save_record_academic_context', {
+        p_records: records.map(({ id, revision }) => ({ id, revision })),
+        p_change_year: draft.changeYear, p_year_id: draft.yearId, p_year_name: draft.yearName,
+        p_change_course: draft.changeCourse, p_course_id: draft.courseId, p_course_name: draft.courseName,
+      }).abortSignal(withTimeout(signal));
+      return runBatch(query, records, signal);
+    },
+
     batchArchive(records, archived, signal) {
       const query = client.rpc('mb_batch_set_record_archived', {
         p_records: records.map(({ id, revision }) => ({ id, revision })), p_archived: archived,

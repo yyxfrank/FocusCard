@@ -719,6 +719,52 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     await assert.rejects(options(), { code: '42501' });
     await assert.rejects(courseRecords(createdCourse.course_id), { code: '42501' });
   });
+
+  await t.test('batch academic context applies only to selected current revisions and can preserve or clear courses', async () => {
+    await db.exec('reset role');
+    await db.exec(await readFile(new URL('202612260010_mistake_book_batch_academic_context.sql', migrations), 'utf8'));
+    const [owner, year, course, first, second, untouched] = Array.from({ length: 6 }, () => randomUUID());
+    await sql('insert into auth.users values ($1)', [owner]);
+    await as(owner);
+    await sql("select mb_save_library_folder('year',$1,null,'Year A',null,false)", [year]);
+    await sql("select mb_save_library_folder('course',$1,$2,'Course A',null,false)", [course, year]);
+    for (const id of [first, second, untouched]) {
+      await sql("select mb_create_record($1,'Captured text')", [id]);
+      await sql('select mb_save_record_academic_context($1,1,$2,null,$3,null)', [id, year, course]);
+    }
+    const context = async id => (await sql('select academic_year_id, course_id, revision from mb_records where id = $1', [id]))[0];
+    const batch = async (records, yearChanged, yearId, yearName, courseChanged, courseId, courseName) =>
+      (await sql('select mb_batch_save_record_academic_context($1,$2,$3,$4,$5,$6,$7) as result',
+        [JSON.stringify(records), yearChanged, yearId, yearName, courseChanged, courseId, courseName]))[0].result;
+    const selection = [{ id: first, revision: 2 }, { id: second, revision: 1 }];
+
+    const result = await batch(selection, true, null, 'Year B', true, null, 'Course B');
+    assert.deepEqual(new Map(result.map(row => [row.id, row.status])), new Map([[first, 'updated'], [second, 'stale']]));
+    const moved = await context(first);
+    assert.notEqual(moved.academic_year_id, year);
+    assert.notEqual(moved.course_id, course);
+    assert.deepEqual(await context(second), await context(untouched));
+
+    await batch([{ id: second, revision: 2 }], true, moved.academic_year_id, null, true, null, ' Course B ');
+    assert.equal((await context(second)).course_id, moved.course_id);
+    await batch([{ id: first, revision: moved.revision }], true, null, ' year b ', false, null, null);
+    assert.equal((await context(first)).course_id, moved.course_id);
+    await batch([{ id: first, revision: (await context(first)).revision }], true, year, null, false, null, null);
+    assert.deepEqual(await context(first), { academic_year_id: year, course_id: null, revision: 5 });
+    await batch([{ id: second, revision: 3 }], false, null, null, true, null, null);
+    assert.deepEqual(await context(second), { academic_year_id: moved.academic_year_id, course_id: null, revision: 4 });
+    await batch([{ id: second, revision: 4 }], true, null, null, false, null, null);
+    assert.deepEqual(await context(second), { academic_year_id: null, course_id: null, revision: 5 });
+    assert.deepEqual(await context(untouched), { academic_year_id: year, course_id: course, revision: 2 });
+
+    await assert.rejects(batch([{ id: untouched, revision: 2 }, { id: randomUUID(), revision: 1 }],
+      true, null, 'Unused year', false, null, null), /Some records are unavailable/);
+    assert.deepEqual(await context(untouched), { academic_year_id: year, course_id: course, revision: 2 });
+    await as(bob);
+    await assert.rejects(batch([{ id: first, revision: 5 }], true, null, null, false, null, null), /Some records are unavailable/);
+    await as(null);
+    await assert.rejects(batch([{ id: first, revision: 5 }], true, null, null, false, null, null), { code: '42501' });
+  });
 });
 
 test('attachment validation applies the image and PDF limits before upload', () => {

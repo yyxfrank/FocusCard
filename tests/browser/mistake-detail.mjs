@@ -663,6 +663,49 @@ test('organize and recover Mistake Book records', async t => {
   assert.equal(cleared.topic_id, topic);
 });
 
+test('batch selection edits academic context and opens classification help', async t => {
+  const { db, addAccount, openPage } = await startApp(t);
+  const owner = await addAccount('batch_academic');
+  await db.query(`insert into mb_records(id, user_id, captured_text, published_at)
+    select gen_random_uuid(), $1, text, now() from unnest(array['First selection', 'Second selection', 'Leave untouched']) text`, [owner.user.id]);
+  const page = await openPage('/?view=mistake-book', owner);
+  await button(page, 'All Records').click();
+  const academic = page.getByRole('form', { name: 'Batch academic context' });
+  async function selectTwo() {
+    await page.getByRole('checkbox', { name: 'Select First selection', exact: true }).check();
+    await page.getByRole('checkbox', { name: 'Select Second selection', exact: true }).check();
+  }
+
+  await button(page, 'Select records').click();
+  await selectTwo();
+  const batch = page.getByRole('form', { name: 'Batch classification' });
+  for (const title of ['Type', 'Initial error type']) {
+    await button(batch, `About ${title}`).click();
+    const help = page.getByRole('dialog', { name: title, exact: true });
+    await help.waitFor();
+    await button(help, 'Close').click();
+  }
+  await academic.getByLabel('Academic Year', { exact: true }).selectOption({ label: 'Add new academic year…' });
+  await academic.getByLabel('New academic year name').fill('Year B');
+  await academic.getByLabel('Course', { exact: true }).selectOption({ label: 'Add new course…' });
+  await academic.getByLabel('New course name').fill('Control');
+  await button(academic, 'Save batch academic context').click();
+  await page.getByText('Second selection · Academic context updated', { exact: true }).waitFor();
+  const contexts = () => db.query(`select r.captured_text, y.name as year, c.name as course
+    from mb_records r left join mb_years y on r.academic_year_id = y.id left join mb_courses c on r.course_id = c.id
+    where r.user_id = $1 order by r.captured_text`, [owner.user.id]);
+  assert.deepEqual((await contexts()).rows, [
+    { captured_text: 'First selection', year: 'Year B', course: 'Control' },
+    { captured_text: 'Leave untouched', year: null, course: null },
+    { captured_text: 'Second selection', year: 'Year B', course: 'Control' },
+  ]);
+  await selectTwo();
+  await academic.getByLabel('Course', { exact: true }).selectOption({ label: 'Clear' });
+  await button(academic, 'Save batch academic context').click();
+  await page.getByText('Second selection · Academic context updated', { exact: true }).waitFor();
+  assert.deepEqual((await contexts()).rows.map(({ year, course }) => [year, course]), [['Year B', null], [null, null], ['Year B', null]]);
+});
+
 test('Archive date and multi-select filters use local dates and keep server results in sync', async t => {
   const { db, addAccount, openPage, shot } = await startApp(t);
   const account = await addAccount('archive_test');
