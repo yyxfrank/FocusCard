@@ -101,5 +101,6 @@ tests/browser/*
 !tests/browser/mistake-inbox.mjs
 !tests/browser/mistake-dashboard.mjs
 !tests/browser/mistake-detail.mjs
+!tests/browser/mistake-image-capture.mjs
 
 screenshots/*

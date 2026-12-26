@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useMistakeCapture } from './useMistakeCapture.js';
+import { createMistakeFilesApi } from '../lib/mistakeBook/files.js';
 import { createMistakeRecordsApi } from '../lib/mistakeBook/records.js';
 import { supabase } from '../lib/supabase.js';
 
@@ -66,64 +68,7 @@ function useRecordList(api, view, visible, filters) {
 
   return {
     ...page, loading, error: failure?.message, onSaved,
-    refresh: () => load(), retry: () => load(failure?.cursor), loadMore: () => load(page.rows.at(-1)),
-  };
-}
-
-function useQuickCapture(api, { onSaved, refresh }) {
-  const [text, setText] = useState('');
-  const [saving, setSaving] = useState(false);
-  const [feedback, setFeedback] = useState(null);
-  const pending = useRef(null);
-  const request = useRef(null);
-  // JS whitespace plus NEXT LINE, matching the database's Unicode whitespace set.
-  const hasText = /[^\s\u0085]/u.test(text);
-
-  useEffect(() => () => request.current?.abort(), []);
-  useEffect(() => {
-    if (!hasText) return;
-    const warn = (event) => {
-      event.preventDefault();
-      event.returnValue = true;
-    };
-    window.addEventListener('beforeunload', warn);
-    return () => window.removeEventListener('beforeunload', warn);
-  }, [hasText]);
-
-  async function save() {
-    if (!hasText || request.current) return;
-    const controller = new AbortController();
-    request.current = controller;
-    setSaving(true);
-    setFeedback(null);
-    try {
-      // A lost response can mean the transaction committed. Retry the same action.
-      if (pending.current?.text !== text) pending.current = { id: crypto.randomUUID(), text };
-      const record = await api.capture(pending.current, controller.signal);
-      if (controller.signal.aborted) return;
-      pending.current = null;
-      setText('');
-      if (record.workflow === 'inbox' && !record.archived_at) {
-        setFeedback({ message: 'Saved to Inbox' });
-        onSaved(record);
-      } else {
-        // A retry can return an earlier capture that has since left the Inbox.
-        setFeedback({ message: 'Already saved and moved out of the Inbox.' });
-        void refresh();
-      }
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        setFeedback({ error: true, message: failureMessage(error, 'Couldn’t confirm the save. Retry with the same text to avoid duplicates.') });
-      }
-    } finally {
-      request.current = null;
-      if (!controller.signal.aborted) setSaving(false);
-    }
-  }
-
-  return {
-    text, hasText, saving, save, feedback,
-    change(value) { setText(value); setFeedback(null); },
+    refresh: load, retry: () => load(failure?.cursor), loadMore: () => load(page.rows.at(-1)),
   };
 }
 
@@ -133,6 +78,7 @@ export function useMistakeBook(userId, view, showingList, filters) {
   const all = useRecordList(api, 'all', showingList && view === 'all', filters);
   const archive = useRecordList(api, 'archive', showingList && view === 'archive', filters);
   const list = view === 'inbox' ? inbox : view === 'archive' ? archive : all;
-  const capture = useQuickCapture(api, list);
-  return { api, list, capture };
+  const files = useMemo(() => createMistakeFilesApi(supabase, userId), [userId]);
+  const capture = useMistakeCapture(api, files, list);
+  return { api, files, list, capture };
 }

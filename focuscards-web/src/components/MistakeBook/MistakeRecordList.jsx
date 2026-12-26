@@ -1,6 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import RecordClassification from './RecordClassification.jsx';
 import { RecordSearch } from './RecordOrganization.jsx';
+import { imageCaptureTitle } from '../../lib/mistakeBook/records.js';
 
 function useRecordLabels(api, enabled) {
   const [labels, setLabels] = useState(null);
@@ -24,28 +25,31 @@ const timestamp = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', time
 const RecordList = memo(function RecordList({ rows, openRecord, busy, selecting, selected, toggleRecord }) {
   return (
     <ol className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
-      {rows.map(record => (
-        <li key={record.id} className="flex items-center">
-          {selecting && <input type="checkbox" className="ml-4 size-4 shrink-0"
-            aria-label={`Select ${record.captured_text?.trim().slice(0, 60) || 'record'}`}
-            checked={selected.has(record.id)} onChange={() => toggleRecord(record)}
-            disabled={busy || (!selected.has(record.id) && selected.size >= 50)} />}
-          <button type="button" onClick={() => openRecord(record.id)} disabled={busy}
-            className="flex items-start gap-4 w-full p-4 sm:p-5 text-left rounded-lg hover:bg-blue-50 dark:hover:bg-gray-700">
-            <div className="flex-1 min-w-0">
-              <p dir="auto" className="line-clamp-3 text-sm leading-relaxed whitespace-pre-line wrap-anywhere">
-                {record.captured_text?.trim() || 'Image capture'}
-              </p>
-              <time className="block mt-2 text-xs text-gray-600 dark:text-gray-400" dateTime={record.captured_at}>
-                {timestamp.format(new Date(record.captured_at))}
-              </time>
-            </div>
-            <span className="rounded-full px-2.5 py-1 bg-blue-50 text-blue-700 dark:bg-gray-700 dark:text-gray-300 text-xs capitalize">
-              {record.workflow}
-            </span>
-          </button>
-        </li>
-      ))}
+      {rows.map(record => {
+        const label = record.captured_text?.trim() || imageCaptureTitle(record);
+        return (
+          <li key={record.id} className="flex items-center">
+            {selecting && <input type="checkbox" className="ml-4 size-4 shrink-0"
+              aria-label={`Select ${label.slice(0, 60)}`}
+              checked={selected.has(record.id)} onChange={() => toggleRecord(record)}
+              disabled={busy || (!selected.has(record.id) && selected.size >= 50)} />}
+            <button type="button" onClick={() => openRecord(record.id)} disabled={busy}
+              className="flex items-start gap-4 w-full p-4 sm:p-5 text-left rounded-lg hover:bg-blue-50 dark:hover:bg-gray-700">
+              <div className="flex-1 min-w-0">
+                <p dir="auto" className="line-clamp-3 text-sm leading-relaxed whitespace-pre-line wrap-anywhere">
+                  {label}
+                </p>
+                <time className="block mt-2 text-xs text-gray-600 dark:text-gray-400" dateTime={record.captured_at}>
+                  {timestamp.format(new Date(record.captured_at))}
+                </time>
+              </div>
+              <span className="rounded-full px-2.5 py-1 bg-blue-50 text-blue-700 dark:bg-gray-700 dark:text-gray-300 text-xs capitalize">
+                {record.workflow}
+              </span>
+            </button>
+          </li>
+        );
+      })}
     </ol>
   );
 });
@@ -94,7 +98,10 @@ export default function MistakeRecordList({ title, view, api, filters, onSearch,
         : await api.batchArchive(records, action === 'archive', controller.signal);
       const updatedLabel = { classification: 'Updated', archive: 'Archived', restore: 'Restored' }[action];
       if (controller.signal.aborted) return;
-      setOutcomes(results.map(result => ({ ...result, updatedLabel, text: selected.get(result.id).captured_text?.trim().slice(0, 80) || 'Record' })));
+      setOutcomes(results.map(result => {
+        const record = selected.get(result.id);
+        return { ...result, updatedLabel, text: record.captured_text?.trim().slice(0, 80) || imageCaptureTitle(record) };
+      }));
       setSelected(new Map());
       setChanges({});
       void refresh();

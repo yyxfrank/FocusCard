@@ -1,3 +1,5 @@
+import { isImage, validateImage } from './images.js';
+
 const bucketName = 'mistake-book';
 export const attachmentTypes = {
   'image/png': ['PNG', 10],
@@ -14,6 +16,14 @@ export function validateAttachment(file) {
     return 'Choose a file with a valid name of up to 255 characters.';
   }
   return null;
+}
+
+export function matchesAttachment(file, attachment) {
+  return file.name === attachment.original_filename && file.type === attachment.media_type && file.size === attachment.expected_bytes;
+}
+
+export function needsUpload(file) {
+  return file.state === 'pending' || file.state === 'awaiting_reservation';
 }
 const fileId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const downloadErrors = {
@@ -76,6 +86,13 @@ export function createMistakeFilesApi(client, userId, {
 
   const finalize = (id, signal) => command('mb_finalize_file', id, signal);
   const finishDelete = (id, signal) => command('mb_finish_file_delete', id, signal);
+  function reserveAttachment(id, recordId, blob, signal) {
+    const validation = validateAttachment(blob);
+    if (validation) throw new Error(validation);
+    return command('mb_reserve_record_attachment', id, signal, {
+      p_record_id: recordId, p_original_filename: blob.name, p_media_type: blob.type, p_expected_bytes: blob.size,
+    });
+  }
 
   async function resumeDelete(file, signal) {
     const storage = await bucket(signal);
@@ -134,23 +151,31 @@ export function createMistakeFilesApi(client, userId, {
       return read(id, 'HEAD', { signal });
     },
 
-    async upload({ id, purpose, blob, recordId, onPhase }, signal) {
-      const params = { p_media_type: blob.type, p_expected_bytes: blob.size };
-      if (recordId) {
-        const validation = validateAttachment(blob);
-        if (validation) throw new Error(validation);
-        params.p_record_id = recordId;
-        params.p_original_filename = blob.name;
-      } else {
-        params.p_purpose = purpose;
+    async readAttachment(file, signal) {
+      const { blob } = await read(file.id, 'GET', { signal });
+      if (blob.type !== file.media_type || blob.size !== file.expected_bytes ||
+        !Object.hasOwn(attachmentTypes, blob.type) || blob.size > attachmentTypes[blob.type][1] * 1024 * 1024) {
+        throw new Error('The downloaded file does not match the attachment.');
       }
+      if (isImage(blob.type)) await validateImage(blob);
+      signal.throwIfAborted();
+      return blob;
+    },
+
+    async upload({ id, purpose, blob, recordId, onPhase }, signal) {
+      if (recordId && isImage(blob.type)) await validateImage(blob);
       onPhase?.('Reserving');
-      const file = await command(recordId ? 'mb_reserve_record_attachment' : 'mb_reserve_file', id, signal, params);
+      const file = recordId ? await reserveAttachment(id, recordId, blob, signal)
+        : await command('mb_reserve_file', id, signal, { p_purpose: purpose, p_media_type: blob.type, p_expected_bytes: blob.size });
       if (file.state !== 'pending') return file;
       onPhase?.('Checking upload');
       const existing = await finalize(id, signal);
       if (existing.state === 'ready') return existing;
-      if (Date.parse(existing.expires_at) <= Date.now()) throw new Error('File reservation expired');
+      if (Date.parse(existing.expires_at) <= Date.now()) {
+        if (!recordId || !isImage(blob.type)) throw new Error('File reservation expired');
+        onPhase?.('Renewing reservation');
+        await command('mb_renew_record_image_reservation', id, signal);
+      }
 
       const storage = await bucket(signal);
       onPhase?.('Uploading');
@@ -163,11 +188,24 @@ export function createMistakeFilesApi(client, userId, {
       throw error ?? new Error('Upload is awaiting verification');
     },
 
-    async listAttachments(recordId, signal) {
-      return run(client.from('mb_files')
-        .select('id,record_id,original_filename,media_type,expected_bytes,created_at,state')
-        .eq('user_id', userId).eq('record_id', recordId).neq('state', 'deleted')
-        .order('created_at').order('id'), signal);
+    listAttachments(recordId, signal) {
+      return run(client.rpc('mb_record_attachments', { p_record_id: recordId }), signal);
+    },
+
+    listCaptureRecovery(signal) {
+      return run(client.rpc('mb_record_attachments', { p_record_id: null }), signal);
+    },
+
+    cancelImageIntent(id, signal) {
+      return run(client.rpc('mb_cancel_image_intent', { p_id: id }), signal);
+    },
+
+    setImageRole(id, role, signal) {
+      return command('mb_edit_record_image', id, signal, { p_role: role, p_neighbor: null, p_direction: null });
+    },
+
+    moveImage(id, { target, after }, signal) {
+      return command('mb_move_record_image', id, signal, { p_target: target, p_after: after });
     },
 
     async listRecovery(signal) {

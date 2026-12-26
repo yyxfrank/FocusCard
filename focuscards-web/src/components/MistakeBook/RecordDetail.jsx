@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import WorkspaceLayout from '../WorkspaceLayout.jsx';
+import { imageCaptureTitle } from '../../lib/mistakeBook/records.js';
 import RecordClassification from './RecordClassification.jsx';
 import Attachments from './Attachments.jsx';
 
@@ -48,6 +49,7 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
   const [conflict, setConflict] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const request = useRef(null);
+  const attachmentRefresh = useRef(null);
   const conflictHeading = useRef(null);
   const contentDirty = record && JSON.stringify(content) !== JSON.stringify(contentOf(record));
   const classificationDirty = Object.keys(classification).length > 0;
@@ -99,6 +101,7 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
     void load();
     return () => {
       request.current?.abort();
+      attachmentRefresh.current?.abort();
       request.current = null;
     };
   }, [load]);
@@ -141,6 +144,21 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
     });
   }
 
+  async function refreshAttachmentRevision() {
+    attachmentRefresh.current?.abort();
+    const controller = new AbortController();
+    attachmentRefresh.current = controller;
+    try {
+      const next = await api.detail(id, controller.signal);
+      if (controller.signal.aborted) return;
+      // Advance our edit base only if every record field still matches.
+      setRecord(previous => previous && next.revision > previous.revision && Object.keys(previous).every(key =>
+        key === 'revision' || JSON.stringify(previous[key]) === JSON.stringify(next[key])) ? next : previous);
+    } catch {
+      // Record writes still check the revision and offer explicit conflict recovery.
+    }
+  }
+
   const writing = busy && pending !== 'load';
   const leaveMessage = dirty && captureWarning
     ? 'Discard the unsaved capture and record changes and leave Mistake Book?'
@@ -181,7 +199,7 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
               <time className="block text-xs mt-1 text-gray-600 dark:text-gray-400" dateTime={record.captured_at}>
                 {new Date(record.captured_at).toLocaleString()}
               </time>
-              <p dir="auto" className="mt-2 max-h-24 overflow-y-auto text-sm whitespace-pre-wrap wrap-anywhere select-text">{record.captured_text}</p>
+              <p dir="auto" className="mt-2 max-h-24 overflow-y-auto text-sm whitespace-pre-wrap wrap-anywhere select-text">{record.captured_text ?? imageCaptureTitle(record)}</p>
             </section>
             <section className={panel}>
               <RecordClassification key={taxonomyVersion} api={api} record={record} changes={classification} setChanges={setClassification}
@@ -189,7 +207,8 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
                 createLabel={(name, subjectId) => perform('label', signal => api.createLabel(name, subjectId, signal))} />
               <Feedback value={feedback?.section === 'classification' ? feedback : null} />
             </section>
-            <Attachments key={`${userId}/${record.id}`} userId={userId} recordId={record.id} />
+            <Attachments key={`${userId}/${record.id}`} userId={userId} recordId={record.id}
+              imageOnly={record.captured_text === null} onChanged={refreshAttachmentRevision} />
           </div>
 
           <div className="space-y-4 text-sm">

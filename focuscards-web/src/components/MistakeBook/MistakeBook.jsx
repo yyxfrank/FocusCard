@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useMistakeBook } from '../../hooks/useMistakeBook.js';
 import QuickCapture from './QuickCapture.jsx';
+import CaptureRecovery from './CaptureRecovery.jsx';
 import MistakeRecordList from './MistakeRecordList.jsx';
 import RecordDetail from './RecordDetail.jsx';
 
@@ -12,9 +13,9 @@ export default function MistakeBook({ userId, navigation }) {
   const [returned, setReturned] = useState(false);
   const [filters, setFilters] = useState({});
   const [batchBusy, setBatchBusy] = useState(false);
-  const { api, capture, list } = useMistakeBook(userId, view, !id, filters);
+  const { api, files, capture, list } = useMistakeBook(userId, view, !id, filters);
   const title = view === 'inbox' ? 'Inbox' : view === 'archive' ? 'Archive' : 'All Records';
-  const captureWarning = capture.hasText && 'Discard your unsaved mistake and leave Mistake Book?';
+  const captureWarning = capture.hasDraft && 'Discard your unsaved mistake and leave Mistake Book?';
 
   if (id) return <RecordDetail api={api} id={id} userId={userId} navigation={navigation}
     captureWarning={captureWarning} listTitle={title}
@@ -26,6 +27,7 @@ export default function MistakeBook({ userId, navigation }) {
         <h1 className="sr-only">Mistake Book</h1>
         <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-6 sm:pt-10 pb-12">
           <QuickCapture {...capture} focusOnMount={!returned} />
+          <CaptureRecovery api={files} userId={userId} version={capture.recoveryVersion} onRecovered={capture.recovered} />
           <div className="card-views mt-8 gap-2" role="group" aria-label="Mistake Book lists">
             {[['inbox', 'Inbox'], ['all', 'All Records'], ['archive', 'Archive']].map(([key, name]) => (
               <button type="button" key={key} aria-pressed={view === key} autoFocus={returned && view === key}

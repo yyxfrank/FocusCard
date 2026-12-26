@@ -91,12 +91,12 @@ After every task, report:
   -----------------------------------------------------------------------
   Slice                   Outcome                 Status
   ----------------------- ----------------------- -----------------------
-  1\. Core text workflow  Capture, Dashboard,     In progress
+  1\. Core text workflow  Capture, Dashboard,     Done
                           editing,                
                           classification, archive 
                           and search              
 
-  2\. Files and Course    Private files, image    Not started
+  2\. Files and Course    Private files, image    In progress
   Library                 capture, PDFs and       
                           source links            
 
@@ -282,7 +282,10 @@ and profile/settings redesign.
 
 ### S1.4 --- Record Detail and incomplete-record editing
 
-**Status: AWAITING USER VERIFICATION**
+**Status: DONE**
+
+Marked done at the user's direction. Web implementation is in `43a57e9`;
+the detail-fields migration is in `5fb6de9`.
 
 **Implementation.** Inbox and a basic All Records list link to Record
 Detail. All Records shows active, published entries across workflows so
@@ -338,7 +341,10 @@ assignment, AI diagnosis, image evidence and review tasks.
 
 ### S1.5 --- Classification, archive and search
 
-**Status: AWAITING USER VERIFICATION**
+**Status: DONE**
+
+Marked done at the user's direction. Web implementation is in `5fb6de9`;
+the organization and batch archive migrations are in `db941fd`.
 
 The user asked to proceed after applying the S1.4 migration. S1.4 Web
 code is committed in `43a57e9`. The staged S1.4 migration and test
@@ -493,7 +499,11 @@ basic owner-isolation and private Storage checks.
 
 ### S2.1 --- Private Storage foundation and file lifecycle
 
-**Status: BLOCKED**
+**Status: DONE**
+
+Marked done at the user's direction. The private Storage foundation and
+write lock are in `db941fd`, read-policy follow-up in `61e390a`, and the
+authenticated download proxy in `3cd8d87`.
 
 **Implementation.** Apply `202612250001_mistake_book_private_files.sql`
 after the batch archive migration. It adds owner-scoped file metadata,
@@ -542,10 +552,10 @@ passed 91 tests, Web lint and build passed, and Edge passed all
 27 Slice 1 regressions. The build reported its existing chunk
 size warning.
 
-**Remaining staging action.** The follow-up migration is not yet
-deployed and the staging settings row is empty, so uploads remain
-disabled. Before enabling uploads, deploy the migration, configure the
-bucket limits and run one focused hosted smoke check: authenticated
+**Staging handoff from the earlier inspection.** At that inspection the
+follow-up migration was pending and the settings row was empty. For
+activation, apply the file migrations, deploy the download proxy, configure
+the bucket limits and run one focused hosted smoke check: authenticated
 upload/download/delete, signed-out denial and denial of another user's
 file. Check one over-quota reservation if the configured limit can be
 reached safely. Existing local tests already cover quota and
@@ -582,7 +592,46 @@ implementation changes.
 
 ### S2.2 --- Image capture and evidence management
 
-**Status: NOT STARTED**
+**Status: AWAITING USER VERIFICATION**
+
+**Implementation.** Quick Capture accepts pasted, dropped and selected
+PNG, JPEG and WebP images. Multiple images share one record by default.
+When the split option is selected, each image gets its own record and
+any text is saved separately. Image-only captures reserve their files
+atomically and enter Inbox when the first image is ready. Mixed captures
+publish the original text and retain pending image entries even when a
+Storage reservation fails. Pending uploads can be resumed by reselecting
+the original file. Record Detail shows image roles and lets users drag
+images directly into position, with a hover hint and keyboard reordering.
+Image-only records receive a permanent `Image capture (n)` name per
+account when published. Existing published captures are numbered in
+publication order, including archived records. The database protects the
+last ready image of a published image-only record. Image validation
+checks size, signature and dimensions. Apply the image-capture,
+reordering and numbering migrations `202612260002` through
+`202612260004` after `202612260001_mistake_book_record_attachments.sql`.
+
+**Local verification.** `node --test tests/mistake-files.test.mjs tests/mistake-download.test.mjs`
+passed 23 tests. `npm.cmd --prefix focuscards-web run lint`,
+`npm.cmd --prefix focuscards-web run build` and `git diff --check` passed.
+The build reported the existing bundle-size warning. Edge passed five
+focused tests with the command below, using local Vite, PGlite and
+simulated Supabase Auth and Storage.
+
+```powershell
+$env:NODE_PATH = Join-Path $env:USERPROFILE '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules'
+$env:BROWSER_CHANNEL = 'msedge'
+$env:FOCUSCARD_ATTACHMENT_SCREENSHOTS = '0'
+node --test --test-concurrency=1 --test-name-pattern '^(record attachments upload|browser previews an authenticated image|image-only capture|mixed capture)' tests/browser/mistake-detail.mjs tests/browser/mistake-image-capture.mjs
+```
+
+**User verification.** Apply the migration in the intended environment.
+Paste a screenshot into Quick Capture, save it, reopen it from Inbox and
+check the preview and download. Try a mixed capture with two images,
+interrupt one upload and resume it after reload with the original file.
+Check image roles, order and last-image protection. Staging migration and
+Storage behavior still need verification. The branch awaits the user's
+manual acceptance and commit.
 
 **Goal:** Make original image evidence a first-class part of mistake
 capture.
@@ -596,8 +645,8 @@ capture.
     ready.
 -   Show upload progress, per-file failure/retry and recovery after
     reload/re-entry.
--   Add ordered thumbnails, safe authenticated preview/download and
-    attachment role/order management.
+-   Add safe authenticated preview/download, attachment roles and direct
+    drag-to-position reordering in Record Detail.
 -   Validate type, signature, size and dimensions; use bounded/revocable
     Blob URLs. Do not render uploaded active HTML/SVG in the app origin.
 -   Protect the last ready image of an image-only published record. Keep

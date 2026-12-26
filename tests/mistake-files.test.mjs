@@ -4,6 +4,8 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
 import { createMistakeFilesApi, validateAttachment } from '../focuscards-web/src/lib/mistakeBook/files.js';
+import { validateImage } from '../focuscards-web/src/lib/mistakeBook/images.js';
+import { png } from './local-storage/file-fixtures.mjs';
 
 const alice = randomUUID();
 const bob = randomUUID();
@@ -46,9 +48,11 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
   await db.exec(await readFile(new URL('./storage-fixture.sql', import.meta.url), 'utf8'));
   const migrations = new URL('../supabase/migrations/', import.meta.url);
   for (const name of ['202612230001_mistake_book_foundation', '202612230002_mistake_book_record_commands',
+    '202612240001_mistake_book_detail_fields', '202612240002_mistake_book_organization', '202612240003_mistake_book_batch_archive',
     '202612250001_mistake_book_private_files', '202612250002_mistake_book_file_write_lock',
     '202612250003_mistake_book_file_read_operations', '202612250004_mistake_book_file_download_proxy',
-    '202612260001_mistake_book_record_attachments']) {
+    '202612260001_mistake_book_record_attachments', '202612260002_mistake_book_image_capture',
+    '202612260003_mistake_book_image_reordering']) {
     await db.exec(await readFile(new URL(name + '.sql', migrations), 'utf8'));
   }
   // Model a project with legacy policies that permit operations in other buckets.
@@ -255,6 +259,191 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     await as(null);
     await assert.rejects(attach(record, '原稿.pdf'), { code: '42501' });
   });
+  await t.test('image capture reserves atomically and publishes once with only owned ready images', async () => {
+    const recordId = randomUUID();
+    const rejectedId = randomUUID();
+    const images = ['question.png', 'attempt.png'].map(filename => ({ id: randomUUID(), filename, media_type: 'image/png', bytes: 20 }));
+    const capture = (id, manifest = images) => sql('select * from mb_create_image_capture($1,$2)', [id, JSON.stringify(manifest)]);
+    const record = () => sql('select captured_text, published_at, revision from mb_records where id = $1', [recordId]);
+    const edit = (id, role, neighbor = null, direction = null) => sql('select * from mb_edit_record_image($1,$2,$3,$4)',
+      [id, role, neighbor, direction]);
+
+    await db.exec('reset role; update mb_private.file_settings set quota_bytes = 1073741824, max_pending = 20');
+    await as(alice);
+    const bad = [{ ...images[0], id: randomUUID() }, { ...images[1], media_type: 'application/pdf' }];
+    await assert.rejects(capture(rejectedId, bad), { code: '22023' });
+    assert.deepEqual(await sql('select id from mb_records where id = $1', [rejectedId]), []);
+    assert.deepEqual(await sql('select id from mb_files where id = $1', [bad[0].id]), []);
+    assert.equal((await capture(recordId))[0].captured_text, null);
+    assert.equal((await capture(recordId))[0].published_at, null);
+    await assert.rejects(capture(recordId, images.toReversed()), { code: '23505' });
+    const [first, second] = await sql('select * from mb_files where record_id = $1 order by attachment_position', [recordId]);
+    assert.deepEqual([first.id, second.id], images.map(image => image.id));
+    assert.equal((await command('finalize_file', first.id)).state, 'pending');
+
+    const [pdf] = await sql("select * from mb_reserve_record_attachment($1,$2,'source.pdf','application/pdf',20)", [randomUUID(), recordId]);
+    await as(alice, 'object.upload');
+    await put(pdf.object_key, alice, { mimetype: 'application/pdf', size: 20 });
+    assert.equal((await command('finalize_file', pdf.id)).state, 'ready');
+    assert.equal((await record())[0].published_at, null);
+
+    await as(bob);
+    assert.deepEqual(await record(), []);
+    await assert.rejects(capture(recordId), { code: '23505' });
+    await assert.rejects(command('finalize_file', first.id), { code: 'P0002' });
+    await assert.rejects(edit(first.id, 'context'), { code: 'P0002' });
+    await as(null);
+    await assert.rejects(capture(recordId), { code: '42501' });
+
+    await as(alice, 'object.upload');
+    await put(first.object_key);
+    assert.equal((await command('finalize_file', first.id)).state, 'ready');
+    const [published] = await record();
+    assert.ok(published.published_at);
+    assert.equal(published.captured_text, null);
+    assert.equal(published.revision, 2);
+    assert.equal((await capture(recordId))[0].revision, 2);
+    await assert.rejects(command('begin_file_delete', first.id), { code: '23514' });
+
+    await db.exec('reset role');
+    await sql("update mb_files set expires_at = now() - interval '1 hour' where id = $1", [second.id]);
+    await as(alice, 'object.upload');
+    const renewed = await command('renew_record_image_reservation', second.id);
+    assert.ok(Date.parse(renewed.expires_at) > Date.now());
+    assert.equal(renewed.charged_bytes, second.charged_bytes);
+    await put(second.object_key);
+    await command('finalize_file', second.id);
+    assert.deepEqual((await record())[0].published_at, published.published_at);
+    assert.equal((await edit(second.id, 'attempt'))[0].attachment_role, 'attempt');
+    assert.equal((await edit(second.id, null, first.id, -1))[0].attachment_position, 1);
+    assert.equal((await edit(second.id, null, first.id, -1))[0].attachment_position, 1);
+    assert.equal((await command('begin_file_delete', first.id)).state, 'deleting');
+    await assert.rejects(command('begin_file_delete', second.id), { code: '23514' });
+    const [edited] = await sql('select * from mb_save_record_draft($1,$2,$3,$4,$5,$6)',
+      [recordId, (await record())[0].revision, 'Example sheet', 'Later transcription', 'I missed a sign.', null]);
+    assert.equal(edited.captured_text, null);
+    assert.equal(edited.workflow, 'analysing');
+    await assert.rejects(command('begin_file_delete', second.id), { code: '23514' });
+  });
+
+  await t.test('mixed capture preserves owner-scoped upload intents and cancellation without a reservation', async () => {
+    const recordId = randomUUID();
+    const text = '  Keep the original words.  ';
+    const images = ['working.png', 'later.png'].map(filename => ({ id: randomUUID(), filename, media_type: 'image/png', bytes: 20 }));
+    const capture = () => sql('select * from mb_create_image_capture($1,$2,$3)', [recordId, JSON.stringify(images), text]);
+    const attachments = () => sql('select * from mb_record_attachments($1)', [recordId]);
+    const cancel = id => sql('select mb_cancel_image_intent($1) as cancelled', [id]);
+    const reserveImage = (image, filename = image.filename) => sql('select * from mb_reserve_record_attachment($1,$2,$3,$4,$5)',
+      [image.id, recordId, filename, image.media_type, image.bytes]);
+
+    await as(alice);
+    const [record] = await capture();
+    assert.equal(record.captured_text, text);
+    assert.ok(record.published_at);
+    assert.deepEqual((await attachments()).map(file => file.state), ['awaiting_reservation', 'awaiting_reservation']);
+    assert.deepEqual(await sql('select id from mb_files where record_id = $1', [recordId]), []);
+    await as(bob);
+    assert.deepEqual(await attachments(), []);
+    assert.deepEqual(await cancel(images[0].id), [{ cancelled: false }]);
+    await as(alice);
+    await assert.rejects(reserveImage(images[0], 'wrong.png'), { code: '23505' });
+    assert.equal((await reserveImage(images[1]))[0].attachment_position, 2);
+    assert.deepEqual((await attachments()).map(file => file.state), ['awaiting_reservation', 'pending']);
+    assert.deepEqual(await cancel(images[0].id), [{ cancelled: true }]);
+    await assert.rejects(reserveImage(images[0]), { code: '55000' });
+    assert.deepEqual(await cancel(images[1].id), [{ cancelled: false }]);
+    assert.deepEqual(await capture(), [record]);
+    assert.deepEqual((await attachments()).map(file => file.id), [images[1].id]);
+  });
+
+  await t.test('direct image moves preserve intermediate order, pending slots and ownership', async () => {
+    const record = randomUUID();
+    const otherRecord = randomUUID();
+    const manifest = ['one.png', 'pending.png', 'three.png', 'four.png', 'five.png']
+      .map(filename => ({ id: randomUUID(), filename, media_type: 'image/png', bytes: 20 }));
+    const [one, pending, three, four, five] = manifest;
+    const capture = (id, images) => sql('select * from mb_create_image_capture($1,$2)', [id, JSON.stringify(images)]);
+    const order = async () => (await sql('select id from mb_record_attachments($1)', [record])).map(file => file.id);
+    const move = (id, target, after) => sql('select * from mb_move_record_image($1,$2,$3)', [id, target, after]);
+
+    await as(alice, 'object.upload');
+    await capture(record, manifest);
+    const foreignTarget = { ...one, id: randomUUID() };
+    await capture(otherRecord, [foreignTarget]);
+    for (const image of [one, three, four, five, foreignTarget]) {
+      const [file] = await sql('select object_key from mb_files where id = $1', [image.id]);
+      await put(file.object_key);
+      await command('finalize_file', image.id);
+    }
+    await move(one.id, five.id, true);
+    const moved = [three.id, pending.id, four.id, five.id, one.id];
+    assert.deepEqual(await order(), moved);
+    await move(one.id, five.id, true);
+    assert.deepEqual(await order(), moved);
+    await move(one.id, three.id, false);
+    assert.deepEqual(await order(), manifest.map(image => image.id));
+    await assert.rejects(move(one.id, pending.id, true), { code: 'P0002' });
+    await assert.rejects(move(one.id, foreignTarget.id, false), { code: 'P0002' });
+    await as(bob);
+    await assert.rejects(move(one.id, five.id, true), { code: 'P0002' });
+    await as(null);
+    await assert.rejects(move(one.id, five.id, true), { code: '42501' });
+  });
+
+  await t.test('image capture numbers backfill and advance per owner on publication', async () => {
+    const owner = randomUUID();
+    const other = randomUUID();
+    await db.exec('reset role');
+    await sql('insert into auth.users values ($1), ($2)', [owner, other]);
+    const capture = async (text = null) => {
+      const id = randomUUID();
+      const image = { id: randomUUID(), filename: 'image.png', media_type: 'image/png', bytes: 20 };
+      await sql('select * from mb_create_image_capture($1,$2,$3)', [id, JSON.stringify([image]), text]);
+      return { id, file: image.id };
+    };
+    const publish = async ({ file }, account) => {
+      const [{ object_key }] = await sql('select object_key from mb_files where id = $1', [file]);
+      await put(object_key, account);
+      await command('finalize_file', file);
+    };
+    const number = async id => (await sql('select image_capture_number from mb_records where id = $1', [id]))[0]?.image_capture_number;
+    const search = async archived => (await sql(`select mb_search_records($1, '', null, null,
+      '{}', '{}', '{}', '{}', '{}', null, null) as results`, [archived]))[0].results.rows;
+
+    await as(owner, 'object.upload');
+    const first = await capture();
+    const second = await capture();
+    await publish(first, owner);
+    await publish(second, owner);
+    const published = await sql('select id, revision from mb_records where published_at is not null order by published_at, id');
+    await sql('select * from mb_set_record_archived($1,$2,true)', [published[0].id, published[0].revision]);
+    const pending = await capture();
+    const mixed = await capture('My original text');
+
+    await db.exec('reset role');
+    await db.exec(await readFile(new URL('202612260004_mistake_book_image_capture_numbers.sql', migrations), 'utf8'));
+    await as(owner, 'object.upload');
+    assert.equal(await number(published[0].id), 1);
+    assert.equal(await number(published[1].id), 2);
+    assert.equal(await number(pending.id), null);
+    assert.equal(await number(mixed.id), null);
+    assert.equal((await search(true))[0].image_capture_number, 1);
+    assert.equal((await search(false)).find(row => row.id === published[1].id).image_capture_number, 2);
+
+    const next = await capture();
+    await publish(next, owner);
+    assert.equal(await number(next.id), 3);
+    await command('finalize_file', next.file);
+    assert.equal(await number(next.id), 3);
+    await publish(pending, owner);
+    assert.equal(await number(pending.id), 4);
+
+    await as(other, 'object.upload');
+    const separate = await capture();
+    await publish(separate, other);
+    assert.equal(await number(separate.id), 1);
+    assert.equal(await number(next.id), undefined);
+  });
 });
 
 test('attachment validation applies the image and PDF limits before upload', () => {
@@ -265,6 +454,19 @@ test('attachment validation applies the image and PDF limits before upload', () 
   }
   assert.ok(validateAttachment({ name: 'bad.svg', type: 'image/svg+xml', size: 10 }));
   assert.ok(validateAttachment({ name: 'zero.png', type: 'image/png', size: 0 }));
+});
+
+test('raster validation rejects spoofed signatures and excessive dimensions before decoding', async () => {
+  await validateImage(new Blob([png], { type: 'image/png' }));
+  await assert.rejects(validateImage(new Blob([png], { type: 'image/jpeg' })), /image format/);
+  await assert.rejects(validateImage(new Blob(['<svg onload="alert(1)" />'], { type: 'image/png' })), /image format/);
+  const widePng = Buffer.from(png);
+  widePng.writeUInt32BE(8193, 16);
+  await assert.rejects(validateImage(new Blob([widePng], { type: 'image/png' })), /pixels/);
+  const largePng = Buffer.from(png);
+  largePng.writeUInt32BE(5000, 16);
+  largePng.writeUInt32BE(5000, 20);
+  await assert.rejects(validateImage(new Blob([largePng], { type: 'image/png' })), /megapixels/);
 });
 
 test('web file client reconciles lost upload and deletion replies with the initiating session', async () => {

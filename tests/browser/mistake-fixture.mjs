@@ -198,9 +198,20 @@ export async function startApp(t, { enabled = true } = {}) {
 function execute(tx, { pathname, searchParams: params }, body) {
   switch (pathname) {
     case '/rest/v1/mb_files':
-      if (params.has('id')) return tx.query('select * from mb_files where id = $1', [params.get('id').slice(3)]);
-      return tx.query("select * from mb_files where record_id = $1 and state <> 'deleted' order by created_at, id",
-        [params.get('record_id').slice(3)]);
+      return tx.query('select * from mb_files where id = $1', [params.get('id').slice(3)]);
+    case '/rest/v1/rpc/mb_record_attachments':
+      return tx.query('select * from mb_record_attachments($1)', [body.p_record_id]);
+    case '/rest/v1/rpc/mb_cancel_image_intent':
+      return tx.query('select mb_cancel_image_intent($1) as scalar_result', [body.p_id]);
+    case '/rest/v1/rpc/mb_create_image_capture':
+      return tx.query('select * from mb_create_image_capture($1,$2,$3)', [body.p_id, JSON.stringify(body.p_images), body.p_captured_text]);
+    case '/rest/v1/rpc/mb_edit_record_image':
+      return tx.query('select * from mb_edit_record_image($1,$2,$3,$4)',
+        [body.p_id, body.p_role, body.p_neighbor, body.p_direction]);
+    case '/rest/v1/rpc/mb_move_record_image':
+      return tx.query('select * from mb_move_record_image($1,$2,$3)', [body.p_id, body.p_target, body.p_after]);
+    case '/rest/v1/rpc/mb_renew_record_image_reservation':
+      return tx.query('select * from mb_renew_record_image_reservation($1)', [body.p_id]);
     case '/rest/v1/rpc/mb_reserve_record_attachment':
       return tx.query('select * from mb_reserve_record_attachment($1,$2,$3,$4,$5)',
         [body.p_id, body.p_record_id, body.p_original_filename, body.p_media_type, body.p_expected_bytes]);

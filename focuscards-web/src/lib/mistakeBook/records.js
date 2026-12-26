@@ -1,6 +1,10 @@
 const pageSize = 50;
-const fields = 'id,user_id,captured_text,captured_at,created_at,workflow,published_at,archived_at,revision';
+const fields = 'id,user_id,captured_text,captured_at,created_at,workflow,published_at,archived_at,revision,image_capture_number';
 const detailFields = fields + ',question_source,question_md,original_reasoning_md,corrected_solution_md,kind,initial_error_type,subject_id,topic_id,tags';
+
+export function imageCaptureTitle(record) {
+  return record.image_capture_number == null ? 'Image capture' : `Image capture (${record.image_capture_number})`;
+}
 
 function withTimeout(signal) {
   return AbortSignal.any ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : signal;
@@ -62,6 +66,20 @@ export function createMistakeRecordsApi(client, userId) {
         .select(fields).abortSignal(withTimeout(signal)).single();
       const { data } = await run(query, signal);
       if (data?.id !== id || data.user_id !== userId || !data.published_at) {
+        throw new Error('Unconfirmed capture');
+      }
+      return data;
+    },
+
+    async createImageCapture(id, text, images, signal) {
+      const query = client.rpc('mb_create_image_capture', {
+        p_id: id,
+        p_captured_text: text,
+        p_images: images.map(({ id, file }) => ({ id, filename: file.name, media_type: file.type, bytes: file.size })),
+      }).select(fields).abortSignal(withTimeout(signal)).single();
+      const { data } = await run(query, signal);
+      signal.throwIfAborted();
+      if (data?.id !== id || data.user_id !== userId || data.captured_text !== text || (text !== null && !data.published_at)) {
         throw new Error('Unconfirmed capture');
       }
       return data;
