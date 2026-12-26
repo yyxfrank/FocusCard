@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PGlite } from '@electric-sql/pglite';
 import { createDownloadHandler } from '../../supabase/functions/mistake-file-download/handler.mjs';
+import { createReviewHandler } from '../../supabase/functions/mistake-review/handler.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const web = new URL('../../focuscards-web/', import.meta.url);
@@ -123,6 +124,36 @@ export async function startApp(t, { enabled = true } = {}) {
       const current = [...accounts.values()].find(account => account.access_token === token);
       assert.ok(current, 'Expected an authenticated fixture session');
       if (url.pathname === '/auth/v1/user') return route.fulfill({ json: current.user });
+      if (url.pathname === '/functions/v1/mistake-review') {
+        const handler = createReviewHandler({ url: project, publicKey: 'fixture', secretKey: 'sb_secret_fixture' },
+          async (target, options) => {
+            const path = new URL(target).pathname;
+            if (path === '/auth/v1/user') return Response.json({ id: current.user.id, role: 'authenticated' });
+            assert.equal(options.headers.apikey, 'sb_secret_fixture');
+            const body = JSON.parse(options.body);
+            try {
+              const { rows } = await db.transaction(async tx => {
+                await tx.exec('set local role service_role');
+                if (path === '/rest/v1/rpc/mb_review_rating_state') {
+                  return tx.query('select mb_review_rating_state($1,$2,$3,$4,$5) as result',
+                    [body.p_owner, body.p_kind, body.p_target, body.p_session, body.p_request]);
+                }
+                assert.equal(path, '/rest/v1/rpc/mb_submit_review_rating');
+                return tx.query('select mb_submit_review_rating($1,$2,$3,$4,$5) as result',
+                  [body.p_owner, body.p_input, body.p_calculated_revision, body.p_interval_days, body.p_ease_factor]);
+              });
+              return Response.json(rows[0].result);
+            } catch (error) {
+              if (!error.code) throw error;
+              t.diagnostic(`Review RPC (${error.code}) ${error.message}`);
+              return Response.json({ code: error.code, message: error.message }, { status: 400 });
+            }
+          });
+        const result = await handler(new Request(url, {
+          method: request.method(), headers: request.headers(), body: request.postData(),
+        }));
+        return route.fulfill({ status: result.status, headers: Object.fromEntries(result.headers), body: await result.text() });
+      }
       if (url.pathname.startsWith('/functions/v1/mistake-file-download/')) {
         const handler = createDownloadHandler({ url: project, publicKey: 'fixture', secretKey: 'sb_secret_fixture' },
           async (target, options) => {
@@ -197,6 +228,12 @@ export async function startApp(t, { enabled = true } = {}) {
 // persistence, workflow, idempotency and ownership checks under authenticated.
 function execute(tx, { pathname, searchParams: params }, body) {
   switch (pathname) {
+    case '/rest/v1/rpc/mb_review_queue':
+      return tx.query('select mb_review_queue($1,$2,$3,$4,$5,$6,$7) as scalar_result',
+        [body.p_kind, body.p_course, body.p_practice, body.p_session, body.p_text, body.p_after_due, body.p_after_target]);
+    case '/rest/v1/rpc/mb_set_course_exam_date':
+      return tx.query('select mb_set_course_exam_date($1,$2,$3) as scalar_result',
+        [body.p_id, body.p_revision, body.p_exam_date]);
     case '/rest/v1/rpc/mb_record_diagnosis':
       return tx.query('select mb_record_diagnosis($1) as scalar_result', [body.p_record]);
     case '/rest/v1/rpc/mb_pattern_catalog':

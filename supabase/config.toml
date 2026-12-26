@@ -12,3 +12,7 @@ verify_jwt = false
 [functions.mistake-file-download]
 # Verify each bearer token with Auth and the caller-scoped database RPC.
 verify_jwt = false
+
+[functions.mistake-review]
+# Verify each bearer token with Auth before calculating or writing a rating.
+verify_jwt = false

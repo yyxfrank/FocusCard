@@ -27,7 +27,7 @@ async function checkHome(page) {
   const actions = page.getByRole('main').getByRole('button');
   assert.deepEqual(await actions.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))),
     ['错误记录', '闪卡创建', '错题复习', '闪卡复习']);
-  assert.ok(await button(page, '错题复习').isDisabled());
+  assert.ok(await button(page, '错题复习').isEnabled());
   assert.equal(await page.locator('.profile-stat').count(), 0);
 }
 

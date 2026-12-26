@@ -100,11 +100,11 @@ After every task, report:
   Library                 capture, PDFs and       
                           source links            
 
-  3\. Error Intelligence  Occurrences, Patterns,  In progress
+  3\. Error Intelligence  Occurrences, Patterns,  Done
                           confirmed links and     
                           evidence search         
 
-  4\. Review Engine       Tasks, criteria,        Not started
+  4\. Review Engine       Tasks, criteria,        In progress
                           attempts, stages, due   
                           queue and reassessment  
 
@@ -1042,13 +1042,15 @@ reassign it; basic filters return only matching evidence.
 
 ### S3.3 --- Membership correction and Slice 3 acceptance gate
 
-**Status: AWAITING USER VERIFICATION**
+**Status: DONE**
+
+The user confirmed manual verification. The implementation is committed in `47073c0`.
 
 **Implementation.** Explicit Pattern membership correction is implemented without requiring a reason. `mb_reassign_occurrence_pattern` moves a confirmed, non-voided mistake instance to another active owned Pattern; `mb_void_occurrence_pattern` voids only the Pattern membership while keeping the occurrence, diagnosis, confirmation state and occurrence history intact. Reassignment from a voided membership is also supported. `mb_occurrences.membership_voided_at` marks inactive memberships and `mb_pattern_membership_history` records action, previous Pattern, new Pattern and timestamp. Pattern direct counts, recurrence, Pattern evidence and Knowledge Gap assigned-Pattern display exclude voided memberships; `mb_record_diagnosis` returns `membership_history`.
 
 Record Detail's Mistake instances section now offers **Reassign Pattern** (active non-retired Patterns; current active Pattern excluded), **Void Pattern membership** with confirmation, and Pattern membership history. Voided memberships display as **Primary Pattern: Unassigned (membership voided; previously ...)**. Apply `202612260019_mistake_book_pattern_membership.sql` after `202612260018_mistake_book_knowledge_gaps.sql`, then `202612260020_mistake_book_reassign_new_pattern.sql` after `202612260019`. Reassign Pattern also offers **Create new Pattern**, which atomically creates a Pattern from the entered title and assigns it to the occurrence via `mb_create_and_reassign_occurrence_pattern`.
 
-**Local verification.** `node --test tests/mistake-files.test.mjs` passed 26 tests, including reassignment, membership void, idempotent void, history, excluded counts/evidence, validation, owner isolation and preserved occurrence data. `tests/browser/mistake-patterns.mjs` passed 2 tests; structured diagnosis and Knowledge Gaps browser regressions passed. Web lint, build and `git diff --check` passed. Hosted migration and manual acceptance are pending.
+**Local verification.** `node --test tests/mistake-files.test.mjs` passed 26 tests, including reassignment, membership void, idempotent void, history, excluded counts/evidence, validation, owner isolation and preserved occurrence data. `tests/browser/mistake-patterns.mjs` passed 2 tests; structured diagnosis and Knowledge Gaps browser regressions passed. Web lint, build and `git diff --check` passed.
 
 **User verification.** Open a finished record with a confirmed mistake instance. Use **Reassign Pattern** to move it to another active Pattern, confirming the Pattern counts and recurrence update. Use **Void Pattern membership**, confirm the dialog, and check that the occurrence, diagnosis and Correct/Void actions remain while Pattern counts and evidence exclude it. Expand **Pattern membership history** to inspect recorded changes. Reassign a voided membership to restore an active Pattern.
 
@@ -1099,39 +1101,84 @@ idempotency and no cross-Pattern progress leakage.
 
 ### S4.0 --- Review policy decision checkpoint
 
-**Status: BLOCKED UNTIL USER CONFIRMATION**
+**Status: DONE**
 
-Before implementing scheduling, read S4_Specification.md to guide the development.
+The user confirmed that `S4_Specification.md` governs all conflicts.
+Use separate Pattern and Subject queues, the Flashcards SRS calculation
+and reassessment that preserves mastery, SRS parameters and prior history.
 
-Do not encode unconfirmed policy assumptions.
+**Engine inspection.** `calculateNextReview` matches the specification's
+rating multipliers, rounds intervals and enforces a one-day minimum. The
+engine has no interval ceiling. Its `nextReview` uses local calendar
+arithmetic, while Technical Design §5 calls for elapsed time in UTC.
+`evaluateSessionAction` matches the requested retry behavior.
+
+**Schema proposal.** Add one owner-scoped review-target table with separate
+unique Pattern and Occurrence references and a check requiring exactly one
+reference per row. Store interval, ease, due time, and pause state per target;
+store mastery and application time for Pattern targets only. Use a separate
+attempt log to distinguish formal first ratings, session retries and early
+practice. Existing Occurrence observation times can distinguish historical
+discoveries from later mistakes. Add nullable `exam_date` to the existing
+Course table.
 
 ### S4.1 --- Complete manual review workflow
 
-**Status: NOT STARTED**
+**Status: AWAITING USER VERIFICATION**
+
+**Implementation.** Home's mistake review action opens Pattern Review and
+Subject Review. Pattern review deduplicates all directly evidenced Patterns,
+including provisional ones. Subject review selects Academic Year and Course
+and schedules each eligible Occurrence independently. The first rating is
+saved with the shared Flashcards calculation. Later attempts and early
+practice are recorded separately. Pattern Mastery requires learner evidence,
+with a new transfer question for application and due retention. Archive and
+restore preserve each target's remaining time. Course exam date is optional.
+
+**Setup for manual verification.** Apply
+`202612260021_mistake_book_review.sql` after `202612260020`, then deploy
+the `mistake-review` Edge Function from the repository root. From Home,
+open mistake review. Review a Pattern and one of its course Occurrences.
+Rate an item Forgotten, then Familiar in the same session, and verify only
+the first rating sets its next review. Check early practice and the optional
+exam date without changing any due schedule.
+
+**Local verification.** `node --test focuscards-web/src/utils/srsEngine.test.js`
+passed 21 tests. `npm.cmd --prefix focuscards-web run lint`,
+`npm.cmd --prefix focuscards-web run build`, and `git diff --check` passed.
+The build reported the existing large-chunk warning. This Edge/Playwright
+command passed 15 tests using local Vite and PGlite with a simulated
+Supabase gateway. Review coverage includes stale revisions, already-due
+archive and image-only questions whose working stays hidden until reveal.
+Hosted migration, Edge deployment and
+real elapsed retention remain for manual verification. S4.2 has not started.
+
+```powershell
+$env:NODE_PATH="$env:USERPROFILE/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules"
+$env:BROWSER_CHANNEL='msedge'
+node --test --test-concurrency=1 tests/browser/mistake-review.mjs tests/browser/mistake-dashboard.mjs tests/browser/mistake-patterns.mjs
+```
 
 **Goal:** Deliver the user-facing review loop from task selection to
 scheduled progression.
 
--   Implement explanation/application/retention/practice tasks with
-    source, prompt, expected answer/rubric, locator and provenance.
--   Link tasks to one or more targets through specific success criteria;
-    require at least one criterion.
--   Freeze used tasks; material edits create successors. Generated tasks
-    require learner verification before progression.
--   Implement stable Occurrence and Pattern targets and approved
-    Diagnosed → Understood → Applied → Retained transitions.
--   Use server UTC time and only the policy approved in S4.0; preserve
-    independent Pattern schedules.
--   Build Task Editor, mixed due queue and Review Session. Show one row
-    per target/criterion; answer before reveal.
--   Support Pass/Partial/Fail/Unassessed per target and capture
-    unrelated mistakes without penalizing the current target.
--   If no eligible task exists, offer question selection or rule recall.
+-   Build Pattern Review across courses and Subject Review within a selected
+    Academic Year and Course. Include provisional Patterns and keep one row
+    per eligible target. Show the question and require an answer before reveal.
+-   Persist the first Familiar, Unfamiliar or Forgotten rating for each
+    target per session. Save later retries as practice and requeue until
+    Familiar. Save early practice independently.
+-   Reuse the Flashcards SRS calculation, with server time for due dates.
+    Maintain independent schedule state for each Pattern and Occurrence.
+-   Require explanation or new-question evidence for formal Pattern Mastery
+    progression. Capture prompt, reference, criterion and evidence in the
+    attempt. Subject Review updates its Occurrence alone.
+-   Pause and restore schedules through existing archive operations. Add an
+    optional Course exam date without affecting scheduling.
 
-**Accept:** the due queue shows eligible targets; outcomes are stored
-per target; early practice cannot count as delayed retention;
-unverified generated tasks cannot progress; linked evidence never
-changes a Global target's progress.
+**Accept:** both queues show eligible targets; first ratings persist after
+leaving; retries and early practice preserve schedules; mastery requires
+appropriate evidence; linked evidence has no effect on progress.
 
 
 ### S4.2 --- Atomic attempts, history and reassessment
@@ -1141,19 +1188,12 @@ changes a Global target's progress.
 **Goal:** Make review submissions auditable, retry-safe and consistent
 under concurrency.
 
--   Implement typed `mb_submit_attempt` with request UUID, task/version,
-    target IDs, expected revisions, response/evidence and one outcome
-    per criterion.
--   Validate ownership, exact rubric set, eligibility, due time and
-    revisions.
--   Insert attempt, per-target events and schedule changes atomically
-    with deterministic lock order.
--   Identical retry is idempotent; changed payload with the same request
-    UUID fails.
--   Preserve immutable task/rubric/input snapshots.
--   Implement only the recurrence/reassessment policy approved in S4.0.
-    Preserve prior history and never let Domain recurrence or
-    relationship edits change linked Global progress.
+-   Expose independent review histories with immutable input and schedule
+    snapshots. Verify atomic submission, idempotency and revision checks
+    for the single-target attempts required by S4.0.
+-   Implement the confirmed historical discovery and post-mastery
+    reassessment policy. Retain prior mastery, schedule parameters and
+    history. Make a genuinely new direct mistake due for reassessment.
 
 **Accept:** retrying the same request produces one result; stale
 revisions are rejected; a failed transaction leaves no partial writes;

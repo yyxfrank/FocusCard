@@ -52,6 +52,7 @@ function App({ user, accountBar }) {
   const [selectedDeckName, setSelectedDeckName] = useState('');
   const [saving, setSaving] = useState(false);
   const [workspace, setWorkspace] = useState(initialWorkspace);
+  const [mistakeView, setMistakeView] = useState('inbox');
   const [homeFocus, setHomeFocus] = useState(null);
   const [profilePanel, setProfilePanel] = useState(mistakeBookEnabled ? 'mistakes' : 'cards');
   // Reviewing a different deck must leave the editor and its draft intact.
@@ -89,9 +90,10 @@ function App({ user, accountBar }) {
     if (back.trim() && !window.confirm('AI回答将替换当前反面内容，是否继续？')) return;
     void ai.generate();
   };
-  function navigate(destination) {
+  function navigate(destination, bookView = 'inbox') {
     if (saving) return;
     if ((destination === 'browse' || destination === 'review') && !selectedDeckId) return;
+    if (destination === 'mistake-book') setMistakeView(bookView);
     cancelAI();
     setReviewDeckId(destination === 'review' ? selectedDeckId : null);
     if (destination === 'home') {
@@ -371,7 +373,7 @@ function App({ user, accountBar }) {
     <Suspense fallback={<WorkspaceLayout navigation={navigation}>
       <p className="p-6 text-sm" role="status">Loading Mistake Book…</p>
     </WorkspaceLayout>}>
-      <MistakeBook userId={user.id} navigation={navigation} />
+      <MistakeBook userId={user.id} navigation={navigation} initialView={mistakeView} />
     </Suspense>
   );
 
@@ -389,6 +391,7 @@ function App({ user, accountBar }) {
     <HomeDashboard focus={homeFocus} decks={decks}
       onRetry={() => { setDecks(undefined); void fetchDecks().then(setDecks); }}
       onReview={id => { setHomeFocus('review'); setReviewDeckId(id); }}
+      onMistakeReview={() => navigate('mistake-book', 'review')}
       onCapture={() => navigate('mistake-book')} onCreateCard={createFromHome}
       hasDraft={dirty && !editingCardId} />
   </WorkspaceLayout>;

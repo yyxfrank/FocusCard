@@ -105,5 +105,6 @@ tests/browser/*
 !tests/browser/mistake-course-library.mjs
 !tests/browser/mistake-patterns.mjs
 !tests/browser/mistake-knowledge-gaps.mjs
+!tests/browser/mistake-review.mjs
 
 screenshots/*

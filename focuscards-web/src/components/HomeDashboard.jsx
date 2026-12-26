@@ -20,7 +20,7 @@ function Action({ title, description, onClick, autoFocus, disabled, children }) 
   );
 }
 
-export default function HomeDashboard({ focus, onCapture, onCreateCard, hasDraft, decks, onRetry, onReview }) {
+export default function HomeDashboard({ focus, onCapture, onCreateCard, hasDraft, decks, onRetry, onReview, onMistakeReview }) {
   const picker = useRef(null);
   return <main className="h-full overflow-y-auto bg-gray-50 dark:bg-gray-900 flex flex-col">
     <h1 className="sr-only">Home</h1>
@@ -35,7 +35,7 @@ export default function HomeDashboard({ focus, onCapture, onCreateCard, hasDraft
         <rect x="10" y="15" width="35" height="26" rx="4" fill="currentColor" fillOpacity=".08" />
         <path d="M27.5 22v12m-6-6h12" />
       </Action>
-      <Action title="错题复习" description="暂未开放" disabled>
+      <Action title="错题复习" description="按错误模式或课程复习" onClick={onMistakeReview}>
         <path d="M35 13V5H13a5 5 0 0 0-5 5v28m1 0a4 4 0 0 1 4-4h6m-10 4a5 5 0 0 0 5 5h11" />
         <path d="M15 13h10m-10 6h6M42 27a11 11 0 1 0 0 8m0-16v8h-8" />
         <path d="m27 31 3 3 6-7" />
