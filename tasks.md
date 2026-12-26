@@ -988,10 +988,10 @@ of Course. A Global Pattern can confirm or remove links to Domain
 Patterns. Retiring a Pattern keeps its evidence and existing links
 available and blocks new assignments.
 
-Open a Pattern or choose **Search confirmed evidence** from All Records.
-Search by Pattern and evidence group, then combine occurrence date,
-subject, course, topic, category, kind, tags and text. The result summary
-groups matching occurrences under each original record, including
+Open a Pattern or choose **Search related mistakes** from All Records.
+Search by Pattern and **Mistake source**, then combine date, course,
+category, kind, tags and text. The result summary groups matching
+mistake instances under each original record, including
 archived records. Direct and linked totals are separate and stay visible
 while filters are applied. Recurrence uses only live direct confirmations.
 The search follows one link and pages distinct occurrence IDs.
@@ -1006,7 +1006,8 @@ The Edge Patterns test passed at 414 pixels. Web lint, build and
 `git diff --check` passed. Hosted migrations and user acceptance are pending.
 
 **User verification.** In Mistake Book → Patterns, create a Global and a
-Domain Pattern, confirm a link, and compare Direct and Linked evidence.
+Domain Pattern, confirm a link, and compare **Direct mistakes** and
+**Related-pattern mistakes**.
 Expand a matched record to inspect its diagnosis, then remove the link
 and check that the evidence remains in the Domain Pattern.
 
@@ -1020,15 +1021,16 @@ merging independent knowledge.
     occurrences: one = Provisional; two or more = Recurring.
 -   Implement explicit user-confirmed Global → Domain links only. No
     automatic links, merge or recursive traversal.
--   Show Direct Confirmed Count and Linked Evidence Count separately.
+-   Show **Direct mistakes** and **Related-pattern mistakes** counts
+    separately.
 -   Implement owner-scoped evidence/search queries. Follow direct links
     only; deduplicate occurrence IDs before counts, ordering, pagination
     and joins.
 -   Show original record, primary Pattern, domain, course, date,
     evidence and accepted diagnosis.
--   Support Direct/Linked filters and approved
-    date/subject/course/topic/category/kind/tag/text search; one record
-    summary may expand to multiple occurrences.
+-   Support **Mistake source** and date, course, category, kind, tag and
+    text filters. One record summary may expand to multiple mistake
+    instances.
 
 **Accept:** direct and linked counts remain separate; the same
 occurrence is never double-counted; linked evidence does not create

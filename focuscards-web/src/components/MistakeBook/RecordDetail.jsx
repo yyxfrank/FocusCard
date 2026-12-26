@@ -165,8 +165,8 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
       const next = await api.writeOccurrence(record, draft, signal);
       if (signal.aborted) return false;
       setRecord(previous => next.revision >= previous.revision ? { ...previous, revision: next.revision, workflow: next.workflow } : previous);
-      const message = { draft: 'Occurrence draft saved.', confirm: 'Occurrence confirmed.',
-        correct: 'Diagnosis corrected.', void: 'Occurrence voided.' }[draft.action];
+      const message = { draft: 'Mistake instance draft saved.', confirm: 'Mistake instance confirmed.',
+        correct: 'Diagnosis corrected.', void: 'Mistake instance voided.' }[draft.action];
       setFeedback({ section: 'diagnosis', message });
       return true;
     });

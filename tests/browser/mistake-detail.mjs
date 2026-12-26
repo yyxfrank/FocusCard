@@ -358,11 +358,11 @@ test('Mistake Book record detail', async t => {
     assert.equal(record.captured_text, capture);
     assert.equal(record.corrected_solution_md, 'Divide by −1.\nTherefore x = −2.');
 
-    const occurrences = page.getByRole('region', { name: 'Error Occurrences' });
-    await button(occurrences, 'Add occurrence').click();
+    const occurrences = page.getByRole('region', { name: 'Mistake instances' });
+    await button(occurrences, 'Add mistake instance').click();
     await occurrences.getByLabel('First wrong step or belief').fill('Divided by 1 instead of −1.');
-    await button(occurrences, 'Save occurrence draft').click();
-    await occurrences.getByText('Occurrence draft saved.').waitFor();
+    await button(occurrences, 'Save mistake instance draft').click();
+    await occurrences.getByText('Mistake instance draft saved.').waitFor();
     assert.equal((await saved()).workflow, 'analysing');
     await button(page, 'Back to Inbox').click();
     await page.getByText(/Your Inbox is empty/).waitFor();
@@ -652,11 +652,11 @@ test('structured diagnosis keeps stable occurrences through draft, confirmation,
   const page = await openPage('/?view=mistake-book', owner, { viewport: { width: 414, height: 860 } });
   const records = page.getByRole('button', { name: /Original analysis question/ });
   await records.click();
-  const section = page.getByRole('region', { name: 'Error Occurrences' });
+  const section = page.getByRole('region', { name: 'Mistake instances' });
   const finish = button(section, 'Finish');
   assert.ok(await finish.isDisabled());
-  await button(section, 'Add occurrence').click();
-  const draft = section.getByRole('form', { name: 'Occurrence draft' });
+  await button(section, 'Add mistake instance').click();
+  const draft = section.getByRole('form', { name: 'Mistake instance draft' });
   const draftRule = draft.getByText('Rule (optional)', { exact: true });
   const draftTrigger = draft.getByRole('textbox', { name: 'Rule trigger', exact: true });
   assert.equal(await draftTrigger.isVisible(), false);
@@ -684,15 +684,15 @@ test('structured diagnosis keeps stable occurrences through draft, confirmation,
   assert.equal(await draftTrigger.isVisible(), false);
   await draft.getByLabel('First wrong step or belief').fill('Ignored the domain');
   assert.ok(await page.evaluate(() => document.querySelector('main').scrollWidth <= innerWidth));
-  assert.ok(await button(draft, 'Confirm occurrence').isDisabled());
-  await button(draft, 'Save occurrence draft').click();
-  await section.getByText('Occurrence draft saved.', { exact: true }).waitFor();
+  assert.ok(await button(draft, 'Confirm mistake instance').isDisabled());
+  await button(draft, 'Save mistake instance draft').click();
+  await section.getByText('Mistake instance draft saved.', { exact: true }).waitFor();
   const { rows: [first] } = await db.query('select id from mb_occurrences where record_id = $1', [record.id]);
 
   await button(page, 'Back to Inbox').click();
   await button(page, 'All Records').click();
   await records.click();
-  await button(section, 'Edit occurrence draft').click();
+  await button(section, 'Edit mistake instance draft').click();
   assert.equal(await draftTrigger.isVisible(), false);
   assert.equal(await draft.getByLabel('First wrong step or belief').inputValue(), 'Ignored the domain');
   for (const [label, value] of [
@@ -703,7 +703,7 @@ test('structured diagnosis keeps stable occurrences through draft, confirmation,
   await draft.getByLabel('Primary Pattern', { exact: true }).selectOption('new');
   await draft.getByLabel('Pattern title').fill('Missing domain check');
   assert.equal(await draft.getByText(/before confirming/).count(), 0);
-  await button(draft, 'Confirm occurrence').click();
+  await button(draft, 'Confirm mistake instance').click();
   await section.getByText('Primary Pattern: Missing domain check', { exact: true }).waitFor();
   const { rows: [confirmed] } = await db.query('select id, pattern_id from mb_occurrences where record_id = $1', [record.id]);
   assert.equal(confirmed.id, first.id);
@@ -723,13 +723,13 @@ test('structured diagnosis keeps stable occurrences through draft, confirmation,
   assert.deepEqual(corrected, { ...confirmed, cause: 'Used the wrong theorem' });
 
   page.once('dialog', dialog => dialog.accept());
-  await button(section, 'Add distinct occurrence').click();
+  await button(section, 'Add separate mistake instance').click();
   await draft.getByLabel('First wrong step or belief').fill('A separate sign error');
-  await button(draft, 'Save occurrence draft').click();
+  await button(draft, 'Save mistake instance draft').click();
   await section.getByText('A separate sign error', { exact: true }).waitFor();
   assert.ok(await finish.isDisabled());
   await button(section, 'Discard draft').click();
-  const voidForm = section.getByRole('form', { name: 'Void occurrence' });
+  const voidForm = section.getByRole('form', { name: 'Void mistake instance' });
   await voidForm.getByLabel('Reason for voiding').fill('This entry duplicates the original draft.');
   await button(voidForm, 'Confirm void').click();
   await finish.click();
@@ -749,7 +749,7 @@ test('structured diagnosis keeps stable occurrences through draft, confirmation,
   await button(editor, 'Confirm correction').click();
   await section.getByText('Diagnosis corrected.', { exact: true }).waitFor();
   await section.getByText('Diagnosis complete.', { exact: true }).waitFor();
-  const occurrences = section.getByRole('list', { name: 'Occurrences', exact: true });
+  const occurrences = section.getByRole('list', { name: 'Mistake instances', exact: true });
   const confirmedOccurrence = occurrences.getByRole('listitem').filter({ has: button(page, 'Correct diagnosis') });
   const ruleSummary = confirmedOccurrence.locator(':scope > details > summary').filter({ hasText: /^Rule$/ });
   const savedRule = ruleSummary.locator('..').getByText('Before applying the rule', { exact: true });

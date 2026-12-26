@@ -11,11 +11,11 @@ function scopeLabel(pattern, subjects) {
 }
 
 function PatternCounts({ pattern }) {
-  const status = pattern.direct_count >= 2 ? 'Recurring' : pattern.direct_count === 1 ? 'Provisional' : 'No confirmed occurrences';
+  const status = pattern.direct_count >= 2 ? 'Recurring' : pattern.direct_count === 1 ? 'Provisional' : 'No direct mistakes';
   return <dl className="flex flex-wrap gap-x-5 gap-y-2">
     <div><dt className="text-gray-600 dark:text-gray-300">Recurrence</dt><dd className="font-medium">{status}</dd></div>
-    <div><dt className="text-gray-600 dark:text-gray-300">Direct Confirmed Count</dt><dd className="font-medium">{pattern.direct_count}</dd></div>
-    <div><dt className="text-gray-600 dark:text-gray-300">Linked Evidence Count</dt><dd className="font-medium">{pattern.linked_count}</dd></div>
+    <div><dt className="text-gray-600 dark:text-gray-300">Direct mistakes</dt><dd className="font-medium">{pattern.direct_count}</dd></div>
+    <div><dt className="text-gray-600 dark:text-gray-300">Related-pattern mistakes</dt><dd className="font-medium">{pattern.linked_count}</dd></div>
   </dl>;
 }
 
@@ -215,7 +215,7 @@ export default function Patterns({ api, target, openPattern, openRecord, onBusyC
           onClick={() => navigate(null)}>Back to Patterns</button>}
       <div className="flex flex-wrap gap-2">
         {listing && <>
-          <button type="button" className={button} disabled={locked || !!editor} onClick={() => navigate('evidence')}>Search evidence</button>
+          <button type="button" className={button} disabled={locked || !!editor} onClick={() => navigate('evidence')}>Search related mistakes</button>
           <button type="button" className={primary} disabled={locked || !!editor}
             onClick={() => { setFeedback(null); setEditor({ id: crypto.randomUUID() }); }}>New Pattern</button>
         </>}

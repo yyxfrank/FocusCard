@@ -9,12 +9,10 @@ const emptyPage = { rows: [], count: 0, hasMore: false };
 
 function EvidenceFilters({ catalog, allowLinked, onApply }) {
   const id = useId();
-  const [subject, setSubject] = useState('');
   const [error, setError] = useState('');
-  const topics = catalog.topics.filter(topic => !subject || topic.subject_id === subject);
   const selects = [
     ['course', 'Course', catalog.courses.map(course => ({ id: course.id, name: `${course.year} / ${course.name}` }))],
-    ['topic', 'Topic', topics], ['category', 'Error category', errorCategories], ['kind', 'Type', recordTypes],
+    ['category', 'Error category', errorCategories], ['kind', 'Type', recordTypes],
   ];
 
   function apply(event) {
@@ -31,37 +29,32 @@ function EvidenceFilters({ catalog, allowLinked, onApply }) {
       group: form.get('group') ?? 'all',
       filters: {
         text: form.get('text').trim(), from: localBoundary(start), until: localBoundary(end, true),
-        subject: subject || null, topic: form.get('topic') || null, course: form.get('course') || null,
+        course: form.get('course') || null,
         category: form.get('category') || null, kind: form.get('kind') || null, tags: splitTags(form.get('tags')),
       },
     });
   }
 
-  return <form onSubmit={apply} aria-label="Evidence search" className="space-y-3">
+  return <form onSubmit={apply} aria-label="Mistake search" className="space-y-3">
     <div className="grid gap-2 sm:grid-cols-3">
-      <label className="sm:col-span-2">Search evidence
+      <label className="sm:col-span-2">Search mistakes
         <input type="search" className={input} name="text" maxLength={300} />
       </label>
       {allowLinked && <div>
-        <label htmlFor={`${id}-group`}>Evidence type</label>
+        <label htmlFor={`${id}-group`}>Mistake source</label>
         <select id={`${id}-group`} className={input} name="group">
-          <option value="all">Direct and linked</option><option value="direct">Direct</option><option value="linked">Linked</option>
+          <option value="all">All sources</option>
+          <option value="direct">Direct mistakes</option>
+          <option value="linked">Related-pattern mistakes</option>
         </select>
       </div>}
     </div>
     <details>
-      <summary className="cursor-pointer">Evidence filters</summary>
+      <summary className="cursor-pointer">Filters</summary>
       <div className="mt-2 grid gap-2 sm:grid-cols-3">
-        <label>Occurrence start date<input type="date" className={input} name="start" /></label>
-        <label>Occurrence end date<input type="date" className={input} name="end" /></label>
-        <div>
-          <label htmlFor={`${id}-subject`}>Subject</label>
-          <select id={`${id}-subject`} className={input} value={subject} onChange={event => setSubject(event.target.value)}>
-            <option value="">Any subject</option>
-            {catalog.subjects.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
-          </select>
-        </div>
-        {selects.map(([name, label, options]) => <div key={name === 'topic' ? `topic/${subject}` : name}>
+        <label>Start date<input type="date" className={input} name="start" /></label>
+        <label>End date<input type="date" className={input} name="end" /></label>
+        {selects.map(([name, label, options]) => <div key={name}>
           <label htmlFor={`${id}-${name}`}>{label}</label>
           <select id={`${id}-${name}`} name={name} className={input}>
             <option value="">Any</option>
@@ -73,7 +66,7 @@ function EvidenceFilters({ catalog, allowLinked, onApply }) {
     </details>
     <div className="flex gap-2">
       <button type="submit" className="rounded-md bg-blue-600 px-3 py-1.5 text-white">Search</button>
-      <button type="reset" className={button} onClick={() => { setSubject(''); setError(''); onApply({ group: 'all', filters: {} }); }}>
+      <button type="reset" className={button} onClick={() => { setError(''); onApply({ group: 'all', filters: {} }); }}>
         Clear search
       </button>
     </div>
@@ -88,7 +81,7 @@ function EvidenceResults({ rows, openRecord, openPattern }) {
     records.get(row.record_id).push(row);
   }
 
-  return <ul aria-label="Evidence records" className="space-y-2">
+  return <ul aria-label="Matching records" className="space-y-2">
     {[...records].map(([id, occurrences]) => {
       const [record] = occurrences;
       const title = record.question_source || record.captured_text || imageCaptureTitle(record);
@@ -97,15 +90,15 @@ function EvidenceResults({ rows, openRecord, openPattern }) {
           <summary className="cursor-pointer wrap-anywhere">
             <span className="font-medium">{title}</span>
             {record.archived_at && ' · Archived'}
-            {' · '}{occurrences.length} {occurrences.length === 1 ? 'occurrence' : 'occurrences'}
+            {' · '}{occurrences.length} {occurrences.length === 1 ? 'mistake instance' : 'mistake instances'}
           </summary>
           <div className="mt-2 space-y-2">
             <p className="whitespace-pre-wrap wrap-anywhere">{record.captured_text}</p>
             <button type="button" className="underline" onClick={() => openRecord(id)}>Open original record</button>
-            <ul aria-label="Matching occurrences" className="space-y-2">
+            <ul aria-label="Matching mistake instances" className="space-y-2">
               {occurrences.map(row => <li key={row.id} className="space-y-2 rounded-md border border-gray-200 p-2 dark:border-gray-700">
                 <div className="flex flex-wrap gap-x-2 text-gray-600 dark:text-gray-300">
-                  <span>{row.linked ? 'Linked' : 'Direct'}</span>
+                  <span>{row.linked ? 'Related-pattern mistake' : 'Direct mistake'}</span>
                   <time dateTime={row.observed_at}>{new Date(row.observed_at).toLocaleDateString()}</time>
                   {row.domain && <span>Domain · {row.domain}</span>}
                   {row.record_subject && row.record_subject !== row.domain && <span>Subject · {row.record_subject}</span>}
@@ -157,15 +150,15 @@ export default function PatternEvidence({ api, pattern, catalog, version, openRe
     return () => request.current?.abort();
   }, [load, version]);
 
-  return <section aria-label="Pattern evidence" aria-busy={loading} className="space-y-3">
-    <h2 className="font-semibold">{pattern ? 'Evidence' : 'Search confirmed evidence'}</h2>
+  return <section aria-label="Related mistakes" aria-busy={loading} className="space-y-3">
+    <h2 className="font-semibold">{pattern ? 'Related mistakes' : 'Search related mistakes'}</h2>
     <EvidenceFilters catalog={catalog} allowLinked={pattern?.scope === 'global'} onApply={setSearch} />
-    {failure && <p role="alert">Couldn’t load evidence. <button type="button" className="underline"
+    {failure && <p role="alert">Couldn’t load related mistakes. <button type="button" className="underline"
       onClick={() => void load(failure.cursor)}>Retry</button></p>}
-    {loading ? <p role="status">Loading evidence…</p>
-      : !failure && <p role="status">{page.count} matching {page.count === 1 ? 'occurrence' : 'occurrences'}</p>}
+    {loading ? <p role="status">Loading related mistakes…</p>
+      : !failure && <p role="status">{page.count} matching {page.count === 1 ? 'mistake instance' : 'mistake instances'}</p>}
     {!!page.rows.length && <EvidenceResults rows={page.rows} openRecord={openRecord} openPattern={openPattern} />}
     {page.hasMore && <button type="button" className={button} disabled={loading}
-      onClick={() => void load(page.rows.at(-1))}>Load more evidence</button>}
+      onClick={() => void load(page.rows.at(-1))}>Load more mistakes</button>}
   </section>;
 }

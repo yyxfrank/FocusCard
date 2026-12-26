@@ -127,7 +127,7 @@ export default function MistakeRecordList({ title, view, api, filters, onSearch,
       </div>
       {searchable && <RecordSearch filters={filters} onApply={search} disabled={locked} />}
       {view === 'all' && <button type="button" className="mb-3 text-sm underline disabled:opacity-50"
-        disabled={locked} onClick={openEvidence}>Search confirmed evidence</button>}
+        disabled={locked} onClick={openEvidence}>Search related mistakes</button>}
       {rows.length > 0 && <div className="mb-3 flex items-center gap-3 text-sm">
         <button type="button" className="underline disabled:opacity-50" disabled={locked}
           aria-pressed={selecting} onClick={() => { setSelecting(!selecting); setSelected(new Map()); setChanges({}); }}>
