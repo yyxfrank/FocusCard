@@ -1,6 +1,6 @@
 const pageSize = 50;
 const fields = 'id,user_id,captured_text,captured_at,created_at,workflow,published_at,archived_at,revision,image_capture_number';
-const detailFields = fields + ',question_source,question_md,original_reasoning_md,corrected_solution_md,kind,subject_id,topic_id,course_id,academic_year_id,tags';
+const detailFields = fields + ',question_source,question_md,corrected_solution_md,kind,subject_id,topic_id,course_id,academic_year_id,tags';
 
 export function imageCaptureTitle(record) {
   return record.image_capture_number == null ? 'Image capture' : `Image capture (${record.image_capture_number})`;
@@ -172,7 +172,6 @@ export function createMistakeRecordsApi(client, userId) {
       return readRecord(client.rpc('mb_save_record_draft', {
         p_id: record.id, p_expected_revision: record.revision,
         p_question_source: draft.question_source || null, p_question_md: draft.question_md || null,
-        p_original_reasoning_md: draft.original_reasoning_md || null,
         p_corrected_solution_md: draft.corrected_solution_md || null,
       }), record.id, signal);
     },

@@ -176,7 +176,9 @@ test('Mistake Book in the signed-in web app', async t => {
       select lpad(n::text, 32, '0')::uuid, user_id, 'Entry ' || n,
         case when n <> 53 then now() end, case when n = 54 then now() end
       from account_usernames cross join generate_series(1, 55) n where username = 'claire';
-      update mb_records set original_reasoning_md = 'Analysis started' where captured_text = 'Entry 55';
+      insert into mb_occurrences (id, user_id, record_id, observed_at, wrong_step)
+      select gen_random_uuid(), user_id, id, captured_at, 'Analysis started' from mb_records where captured_text = 'Entry 55';
+      update mb_records set workflow = 'analysing' where captured_text = 'Entry 55';
     `);
     await button(library, '错误记录').click();
     await button(library, 'Load more').waitFor();

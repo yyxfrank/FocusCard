@@ -903,6 +903,48 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     assert.deepEqual(await sql('select tags, revision from mb_records where id = $1', [old]),
       [{ tags: ['reviewed'], revision: 3 }]);
   });
+
+  await t.test('drops stored record reasoning and confirms occurrences with optional rules', async () => {
+    const [record, first] = [randomUUID(), randomUUID()];
+    await db.exec('reset role');
+    await sql(`insert into mb_records (id, user_id, captured_text, published_at, kind, question_md, original_reasoning_md)
+      values ($1, $2, 'Preserved capture', now(), 'problem', 'Preserved question', 'Retired reasoning example')`, [record, alice]);
+    await db.exec(await readFile(new URL('202612260014_mistake_book_optional_rules.sql', migrations), 'utf8'));
+    assert.deepEqual(await sql(`select column_name from information_schema.columns
+      where table_schema = 'public' and table_name = 'mb_records' and column_name = 'original_reasoning_md'`), []);
+
+    await as(alice);
+    const search = query => sql(`select mb_search_records(false, $1, null, null, null, null, null, null, null, null, null)->'count' as count`, [query]);
+    assert.deepEqual(await search('retired reasoning example'), [{ count: 0 }]);
+    assert.deepEqual(await search('preserved question'), [{ count: 1 }]);
+    const linkable = async query => (await sql('select mb_linkable_records($1,$2) as records', [randomUUID(), query]))[0].records;
+    assert.deepEqual(await linkable('retired reasoning example'), []);
+    assert.deepEqual((await linkable('preserved question')).map(item => item.id), [record]);
+    const editDraft = () => sql(`select workflow, revision, question_md from mb_save_record_draft($1,1,null,'Updated question',null)`, [record]);
+    assert.deepEqual(await editDraft(), [{ workflow: 'inbox', revision: 2, question_md: 'Updated question' }]);
+    assert.deepEqual(await sql(`select note, workflow from mb_edit_record($1,2,'Note',null,'Updated question','Source')`, [record]),
+      [{ note: 'Note', workflow: 'inbox' }]);
+
+    const fields = { wrong_step: 'Ignored a condition', evidence: 'The written work skips it', category: 'condition_omission',
+      cause: 'Assumed it was optional', correction: 'Check the condition before substituting' };
+    const write = (action, recordRevision, occurrenceRevision, diagnosis, title = null, reason = null) =>
+      sql('select mb_write_occurrence($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
+        [record, recordRevision, first, occurrenceRevision, randomUUID(), action, JSON.stringify(diagnosis), '[]', null, title, reason]);
+    await write('draft', 3, null, { wrong_step: fields.wrong_step });
+    await assert.rejects(write('confirm', 4, 1, { ...fields, evidence: '' }, 'Optional Rule test'), { code: '23514' });
+    await write('confirm', 4, 1, fields, 'Optional Rule test');
+    const [confirmed] = await sql(`select id, pattern_id, confirmed_at, rule_trigger, rule_action, rule_verification
+      from mb_occurrences where id = $1`, [first]);
+    assert.ok(confirmed.pattern_id && confirmed.confirmed_at);
+    assert.deepEqual([confirmed.rule_trigger, confirmed.rule_action, confirmed.rule_verification], [null, null, null]);
+    assert.deepEqual(await sql('select workflow from mb_finish_record($1,5)', [record]), [{ workflow: 'complete' }]);
+
+    await write('correct', 6, 2, { ...fields, rule_trigger: 'Before substituting' }, null, 'Add a reminder');
+    assert.deepEqual(await sql(`select id, pattern_id, confirmed_at, rule_trigger, rule_action, rule_verification
+      from mb_occurrences where id = $1`, [first]), [{ ...confirmed, rule_trigger: 'Before substituting' }]);
+    assert.deepEqual(await sql(`select workflow, captured_text from mb_records where id = $1`, [record]),
+      [{ workflow: 'complete', captured_text: 'Preserved capture' }]);
+  });
 });
 
 test('attachment validation applies the image and PDF limits before upload', () => {

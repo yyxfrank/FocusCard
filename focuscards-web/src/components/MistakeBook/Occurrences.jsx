@@ -9,9 +9,12 @@ import { LibraryPdfActions } from './LibraryPdf.jsx';
 const control = 'mt-1 block w-full rounded-md border border-gray-300 bg-white p-2 text-sm dark:border-gray-600 dark:bg-gray-900';
 const button = 'rounded-md border border-gray-300 px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600';
 const primary = 'rounded-md bg-blue-600 px-3 py-1.5 text-sm text-white disabled:opacity-50';
-const fields = [
+const diagnosisFields = [
   ['wrong_step', 'First wrong step or belief'], ['evidence', 'Evidence'], ['category', 'Error category'],
-  ['cause', 'Cause'], ['correction', 'Corrected reasoning'], ['rule_trigger', 'Rule trigger'],
+  ['cause', 'Cause'], ['correction', 'Corrected reasoning'],
+];
+const ruleFields = [
+  ['rule_trigger', 'Rule trigger'],
   ['rule_action', 'Rule action'], ['rule_verification', 'Rule verification'],
 ];
 const categoryNames = Object.fromEntries(errorCategories.map(({ id, name }) => [id, name]));
@@ -22,15 +25,31 @@ const fieldHelp = {
   rule_verification: 'Describe how you will check that the action worked. For example, compare each proposed input with the domain restriction before accepting the result.',
 };
 const actionNames = { confirm: 'Confirmed', correct: 'Corrected', void: 'Voided' };
-const initialFields = item => Object.fromEntries(fields.map(([key]) => [key, item?.[key] ?? '']));
+const initialFields = item => Object.fromEntries([...diagnosisFields, ...ruleFields].map(([key]) => [key, item?.[key] ?? '']));
 
-function DiagnosisText({ item, showWrongStep = true }) {
+function RuleSection({ children, optional }) {
+  return <details className="rounded border border-gray-200 p-2 dark:border-gray-700">
+    <summary className="cursor-pointer font-medium">Rule{optional && ' (optional)'}</summary>
+    <div className="mt-2">{children}</div>
+  </details>;
+}
+
+function DiagnosisFields({ item, fields }) {
   return <dl className="grid gap-2 sm:grid-cols-2">
-    {fields.map(([key, label]) => (showWrongStep || key !== 'wrong_step') && item?.[key] && <div key={key} className="min-w-0">
+    {fields.map(([key, label]) => item?.[key] && <div key={key} className="min-w-0">
       <dt className="font-medium">{label}</dt>
       <dd className="whitespace-pre-wrap wrap-anywhere">{key === 'category' ? categoryNames[item[key]] : item[key]}</dd>
     </div>)}
   </dl>;
+}
+
+function DiagnosisText({ item, showWrongStep = true }) {
+  return <>
+    <DiagnosisFields item={item} fields={showWrongStep ? diagnosisFields : diagnosisFields.slice(1)} />
+    {ruleFields.some(([key]) => item[key]) && <RuleSection>
+      <DiagnosisFields item={item} fields={ruleFields} />
+    </RuleSection>}
+  </>;
 }
 
 function CitationList({ sources, documents, files }) {
@@ -136,7 +155,7 @@ function OccurrenceEditor({ editor, recordRevision, patterns, catalog, courseId,
   const voiding = editor.mode === 'void';
   const correcting = editor.mode === 'correct';
   const validCitations = sources.every(source => source.document_id);
-  const complete = Object.values(draft).every(value => value.trim()) && validCitations;
+  const complete = diagnosisFields.every(([key]) => draft[key].trim()) && validCitations;
   const canConfirm = correcting ? complete && !!reason.trim() : complete && !!pattern && (pattern !== 'new' || !!title.trim());
 
   function send(action) {
@@ -146,6 +165,22 @@ function OccurrenceEditor({ editor, recordRevision, patterns, catalog, courseId,
     const input = JSON.stringify(payload);
     if (request.current?.input !== input) request.current = { input, id: crypto.randomUUID(), recordRevision };
     void save({ ...payload, requestId: request.current.id, recordRevision: request.current.recordRevision });
+  }
+
+  function renderField([key, label]) {
+    const id = `${heading}-${key}`;
+    const onChange = event => setDraft({ ...draft, [key]: event.target.value });
+    return <div key={key}>
+      <div className="flex min-h-6 items-center gap-2">
+        <label htmlFor={id}>{label}</label>
+        {fieldHelp[key] && <ClassificationHelp label={label} intro={fieldHelp[key]}
+          options={key === 'category' ? errorCategories : []} />}
+      </div>
+      {key === 'category' ? <select id={id} className={control} value={draft[key]} onChange={onChange}>
+        <option value="">Choose a category</option>
+        {errorCategories.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+      </select> : <textarea id={id} className={control} rows={2} maxLength={4000} value={draft[key]} onChange={onChange} />}
+    </div>;
   }
 
   return <form aria-labelledby={heading} className="rounded-md border border-gray-200 p-3 dark:border-gray-700" onSubmit={event => {
@@ -160,20 +195,11 @@ function OccurrenceEditor({ editor, recordRevision, patterns, catalog, courseId,
       <legend id={heading} className="font-semibold">{voiding ? 'Void occurrence' : correcting ? 'Correct diagnosis' : 'Occurrence draft'}</legend>
       {!voiding && <>
         <div className="grid gap-3 sm:grid-cols-2">
-          {fields.map(([key, label]) => <div key={key}>
-            <div className="flex min-h-6 items-center gap-2">
-              <label htmlFor={`${heading}-${key}`}>{label}</label>
-              {fieldHelp[key] && <ClassificationHelp label={label} intro={fieldHelp[key]}
-                options={key === 'category' ? errorCategories : []} />}
-            </div>
-            {key === 'category' ? <select id={`${heading}-${key}`} className={control} value={draft[key]}
-              onChange={event => setDraft({ ...draft, [key]: event.target.value })}>
-              <option value="">Choose a category</option>
-              {errorCategories.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-            </select> : <textarea id={`${heading}-${key}`} className={control} rows={2} maxLength={4000} value={draft[key]}
-              onChange={event => setDraft({ ...draft, [key]: event.target.value })} />}
-          </div>)}
+          {diagnosisFields.map(renderField)}
         </div>
+        <RuleSection optional>
+          <div className="grid gap-3 sm:grid-cols-2">{ruleFields.map(renderField)}</div>
+        </RuleSection>
         <CitationEditor citations={citations} catalog={catalog} courseId={courseId} failure={catalogError} setCitations={setCitations} />
         {!correcting && <>
           <div><label htmlFor={`${heading}-pattern`} className="block">Primary Pattern</label>
@@ -188,7 +214,7 @@ function OccurrenceEditor({ editor, recordRevision, patterns, catalog, courseId,
           {pattern === 'new' && <label className="block">Pattern title<input className={control} maxLength={180}
             value={title} onChange={event => setTitle(event.target.value)} /></label>}
         </>}
-        {!complete && <p className="text-xs text-gray-600 dark:text-gray-400">Complete all diagnosis fields before confirming.</p>}
+        {!complete && <p className="text-xs text-gray-600 dark:text-gray-400">Complete the diagnosis fields and select a document for each citation before confirming.</p>}
       </>}
       {(voiding || correcting) && <label className="block">{voiding ? 'Reason for voiding' : 'Reason for correction'}
         <textarea className={control} rows={2} maxLength={1000} value={reason} onChange={event => setReason(event.target.value)} />

@@ -10,7 +10,6 @@ import Occurrences from './Occurrences.jsx';
 const contentFields = [
   ['question_source', 'Question source', 'e.g. Structure EP1 · Q3'],
   ['question_md', 'Question description', 'Describe the original question, given conditions and what you were asked to find...'],
-  ['original_reasoning_md', 'Original reasoning', 'What did you originally think? Describe your approach, assumptions and reasoning...'],
   ['corrected_solution_md', 'Corrected solution', 'Describe the correct approach, key equations, reasoning and final answer...'],
 ];
 const contentOf = record => Object.fromEntries(contentFields.map(([key]) => [key, record[key] ?? '']));
@@ -136,9 +135,7 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
       setRecord(next);
       if (section === 'content') setContent(contentOf(next));
       else setClassification({});
-      const message = record.workflow === 'inbox' && next.workflow === 'analysing'
-        ? 'Draft saved. Find this record in All Records.'
-        : section === 'content' ? 'Draft saved.' : 'Classification saved.';
+      const message = section === 'content' ? 'Draft saved.' : 'Classification saved.';
       setFeedback({ section, message });
     });
   }

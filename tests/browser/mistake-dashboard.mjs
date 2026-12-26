@@ -141,7 +141,9 @@ test('authenticated learning dashboard', async t => {
     await openMistakes(page);
     await checkCounts(page, '1', '1');
     await shot(page, '06-return');
-    await db.exec(`update mb_records set original_reasoning_md = 'Sign change';
+    await db.exec(`insert into mb_occurrences (id, user_id, record_id, observed_at, wrong_step)
+      select gen_random_uuid(), user_id, id, captured_at, 'Sign change' from mb_records;
+      update mb_records set workflow = 'analysing';
       insert into mb_records(id, user_id, captured_text, published_at, archived_at)
       select gen_random_uuid(), user_id, 'Example ' || n,
         case when n <> 5 then now() end, case when n = 4 then now() end

@@ -294,7 +294,7 @@ test('Mistake Book record detail', async t => {
     await page.getByRole('combobox', { name: 'Type', exact: true }).waitFor();
     const classification = page.getByRole('form', { name: 'Classification' });
     assert.ok((await classification.boundingBox()).y > (await evidence.boundingBox()).y);
-    for (const control of [questionSource, page.getByLabel('Question description'), page.getByLabel('Original reasoning'),
+    for (const control of [questionSource, page.getByLabel('Question description'),
       page.getByLabel('Corrected solution'), button(page, 'Save draft'), button(page, 'Save classification')]) {
       const box = await control.boundingBox();
       assert.ok(box.y >= 0 && box.y + box.height <= 720, 'Analysis inputs and save actions fit on the first screen');
@@ -333,9 +333,8 @@ test('Mistake Book record detail', async t => {
     assert.equal(await questionSource.inputValue(), 'Structure EP1 · Q3');
   });
 
-  await t.test('failed save keeps text, then reasoning moves the record to All Records', async () => {
+  await t.test('failed save keeps text, then an occurrence moves the record to All Records', async () => {
     await page.getByLabel('Question description').fill('Solve $-x = 2$.');
-    await page.getByLabel('Original reasoning').fill('I divided by $1$ instead of $-1$.');
     await page.getByLabel('Corrected solution').fill('Divide by −1.\nTherefore x = −2.');
     await page.evaluate(() => {
       const fetch = window.fetch;
@@ -352,21 +351,26 @@ test('Mistake Book record detail', async t => {
     assert.equal((await saved()).revision, revision);
     await shot(page, '02-save-failed');
     await button(page, 'Save draft').click();
-    await page.getByText('Draft saved. Find this record in All Records.').waitFor();
+    await page.getByText('Draft saved.', { exact: true }).waitFor();
     const record = await saved();
     assert.equal(record.revision, revision + 1);
-    assert.equal(record.workflow, 'analysing');
+    assert.equal(record.workflow, 'inbox');
     assert.equal(record.captured_text, capture);
     assert.equal(record.corrected_solution_md, 'Divide by −1.\nTherefore x = −2.');
 
+    const occurrences = page.getByRole('region', { name: 'Error Occurrences' });
+    await button(occurrences, 'Add occurrence').click();
+    await occurrences.getByLabel('First wrong step or belief').fill('Divided by 1 instead of −1.');
+    await button(occurrences, 'Save occurrence draft').click();
+    await occurrences.getByText('Occurrence draft saved.').waitFor();
+    assert.equal((await saved()).workflow, 'analysing');
     await button(page, 'Back to Inbox').click();
     await page.getByText(/Your Inbox is empty/).waitFor();
     await button(page, 'All Records').click();
     await item(page).waitFor();
     await shot(page, '03-all-records');
     await item(page).click();
-    await page.getByLabel('Original reasoning').waitFor();
-    assert.equal(await page.getByLabel('Original reasoning').inputValue(), 'I divided by $1$ instead of $-1$.');
+    await occurrences.getByText('Divided by 1 instead of −1.').waitFor();
     assert.equal(await page.getByLabel('Question description').inputValue(), 'Solve $-x = 2$.');
     assert.equal(await page.getByLabel('Corrected solution').inputValue(), 'Divide by −1.\nTherefore x = −2.');
     assert.equal(await questionSource.inputValue(), 'Structure EP1 · Q3');
@@ -461,7 +465,7 @@ test('Mistake Book record detail', async t => {
     await page.getByRole('button', { name: /Historical record/ }).click();
     assert.equal(await questionSource.inputValue(), 'Textbook Chapter 6');
     assert.equal(await page.getByLabel('Corrected solution').inputValue(), 'Apply equilibrium.\nSolve for the reaction.');
-    assert.equal(await page.getByLabel('Original reasoning').inputValue(), '');
+    assert.equal(await page.getByLabel('Original reasoning').count(), 0);
     assert.equal(await type.inputValue(), '');
     const { rows: [result] } = await db.query('select * from mb_records where id = $1', [legacy.id]);
     assert.equal(result.note, 'Personal note');
@@ -653,6 +657,11 @@ test('structured diagnosis keeps stable occurrences through draft, confirmation,
   assert.ok(await finish.isDisabled());
   await button(section, 'Add occurrence').click();
   const draft = section.getByRole('form', { name: 'Occurrence draft' });
+  const draftRule = draft.getByText('Rule (optional)', { exact: true });
+  const draftTrigger = draft.getByRole('textbox', { name: 'Rule trigger', exact: true });
+  assert.equal(await draftTrigger.isVisible(), false);
+  await draftRule.press('Enter');
+  await draftTrigger.waitFor();
   for (const [title, explanation] of [
     ['Error category', /first wrong step or belief/], ['Rule trigger', /cue that should remind you/],
     ['Rule action', /concrete step to take/], ['Rule verification', /check that the action worked/],
@@ -671,6 +680,8 @@ test('structured diagnosis keeps stable occurrences through draft, confirmation,
     await help.waitFor({ state: 'hidden' });
     assert.ok(await helpButton.evaluate(el => el === document.activeElement));
   }
+  await draftRule.click();
+  assert.equal(await draftTrigger.isVisible(), false);
   await draft.getByLabel('First wrong step or belief').fill('Ignored the domain');
   assert.ok(await page.evaluate(() => document.querySelector('main').scrollWidth <= innerWidth));
   assert.ok(await button(draft, 'Confirm occurrence').isDisabled());
@@ -682,19 +693,22 @@ test('structured diagnosis keeps stable occurrences through draft, confirmation,
   await button(page, 'All Records').click();
   await records.click();
   await button(section, 'Edit occurrence draft').click();
+  assert.equal(await draftTrigger.isVisible(), false);
   assert.equal(await draft.getByLabel('First wrong step or belief').inputValue(), 'Ignored the domain');
   for (const [label, value] of [
     ['Evidence', 'The written attempt skips the condition'], ['Cause', 'Treated the condition as optional'],
-    ['Corrected reasoning', 'Check the domain before substituting'], ['Rule trigger', 'Before applying the rule'],
-    ['Rule action', 'Write the domain condition'], ['Rule verification', 'Check every input'],
+    ['Corrected reasoning', 'Check the domain before substituting'],
   ]) await draft.getByRole('textbox', { name: label, exact: true }).fill(value);
   await draft.getByRole('combobox', { name: 'Error category', exact: true }).selectOption('condition_omission');
   await draft.getByLabel('Primary Pattern', { exact: true }).selectOption('new');
   await draft.getByLabel('Pattern title').fill('Missing domain check');
+  assert.equal(await draft.getByText(/before confirming/).count(), 0);
   await button(draft, 'Confirm occurrence').click();
   await section.getByText('Primary Pattern: Missing domain check', { exact: true }).waitFor();
   const { rows: [confirmed] } = await db.query('select id, pattern_id from mb_occurrences where record_id = $1', [record.id]);
   assert.equal(confirmed.id, first.id);
+  assert.deepEqual((await db.query('select rule_trigger, rule_action, rule_verification from mb_occurrences where id = $1', [first.id])).rows,
+    [{ rule_trigger: null, rule_action: null, rule_verification: null }]);
 
   await button(section, 'Correct diagnosis').click();
   const editor = section.getByRole('form', { name: 'Correct diagnosis' });
@@ -724,6 +738,26 @@ test('structured diagnosis keeps stable occurrences through draft, confirmation,
     [{ workflow: 'complete', captured_text: 'Original analysis question' }]);
   assert.deepEqual((await db.query('select confirmed_at is not null as confirmed, voided_at is not null as voided from mb_occurrences where record_id = $1 order by created_at',
     [record.id])).rows, [{ confirmed: true, voided: false }, { confirmed: false, voided: true }]);
+
+  await button(section, 'Correct diagnosis').click();
+  const editTrigger = editor.getByRole('textbox', { name: 'Rule trigger', exact: true });
+  assert.equal(await editTrigger.isVisible(), false);
+  await editor.getByText('Rule (optional)', { exact: true }).click();
+  await editTrigger.fill('Before applying the rule');
+  await editor.getByRole('textbox', { name: 'Rule action', exact: true }).fill('Write the domain condition');
+  await editor.getByLabel('Reason for correction').fill('Add a checklist after finishing');
+  await button(editor, 'Confirm correction').click();
+  await section.getByText('Diagnosis corrected.', { exact: true }).waitFor();
+  await section.getByText('Diagnosis complete.', { exact: true }).waitFor();
+  const occurrences = section.getByRole('list', { name: 'Occurrences', exact: true });
+  const confirmedOccurrence = occurrences.getByRole('listitem').filter({ has: button(page, 'Correct diagnosis') });
+  const ruleSummary = confirmedOccurrence.locator(':scope > details > summary').filter({ hasText: /^Rule$/ });
+  const savedRule = ruleSummary.locator('..').getByText('Before applying the rule', { exact: true });
+  assert.equal(await savedRule.isVisible(), false);
+  await ruleSummary.click();
+  await savedRule.waitFor();
+  assert.deepEqual((await db.query('select id, pattern_id, rule_trigger, rule_action, rule_verification from mb_occurrences where id = $1', [first.id])).rows,
+    [{ ...confirmed, rule_trigger: 'Before applying the rule', rule_action: 'Write the domain condition', rule_verification: null }]);
 
   await button(page, 'Back to All Records').click();
   await page.getByRole('searchbox', { name: 'Search records' }).fill('condition omission');

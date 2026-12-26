@@ -22,7 +22,7 @@ on `published_at is not null and archived_at is null`.
 | Authenticated RPC | Write boundary |
 | --- | --- |
 | `mb_create_record` | Supply a stable UUID, original text and optional note. Reusing the ID with the original input returns the current row. Changed input conflicts. |
-| `mb_edit_record` | Replace note, observation time, question, original reasoning and source. The first nonblank reasoning moves the record from `inbox` to `analysing`. |
+| `mb_edit_record` | Replace note, observation time, question and source. After the [optional Rule migration](migrations/202612260014_mistake_book_optional_rules.sql), saving the first Error Occurrence moves the record from `inbox` to `analysing`. |
 | `mb_classify_record` | Replace kind, capture reason, course, subject, topic and tags. Tags are trimmed, lowercased and deduplicated. Classification preserves workflow. |
 | `mb_set_record_archived` | Set or clear the archive timestamp using a boolean. Evidence and workflow are preserved. |
 

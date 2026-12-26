@@ -309,9 +309,9 @@ function execute(tx, { pathname, searchParams: params }, body) {
     case '/rest/v1/rpc/mb_create_record':
       return tx.query('select * from mb_create_record($1, $2)', [body.p_id, body.p_captured_text]);
     case '/rest/v1/rpc/mb_save_record_draft':
-      return tx.query('select * from mb_save_record_draft($1, $2, $3, $4, $5, $6)', [
+      return tx.query('select * from mb_save_record_draft($1, $2, $3, $4, $5)', [
         body.p_id, body.p_expected_revision, body.p_question_source,
-        body.p_question_md, body.p_original_reasoning_md, body.p_corrected_solution_md,
+        body.p_question_md, body.p_corrected_solution_md,
       ]);
     case '/rest/v1/rpc/mb_save_record_classification':
       return tx.query('select * from mb_save_record_classification($1, $2, $3, $4, $5, $6)', [

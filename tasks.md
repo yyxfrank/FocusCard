@@ -317,7 +317,7 @@ save incomplete work without losing the original capture.
 
 -   Implement Record Detail navigation from Inbox and All Records.
 -   Support editing the approved base fields available in Slice 1, such
-    as note, question description, original reasoning, source text,
+    as note, question description, source text,
     type, capture reason, subject, topic and tags.
 -   Keep `captured_text` immutable and separate from later question
     descriptions or transcriptions.
@@ -915,23 +915,30 @@ on saved drafts and confirmed occurrences that have not been voided.
 Each record appears at most once. The migration drops the former
 record-level error type column and its stored values.
 
+The first saved occurrence moves a record from Inbox to analysing.
+Original reasoning is removed from Record Detail and the database. Rule
+is a separate, collapsed section. Its three fields are optional during
+drafting, confirmation and correction. Correct diagnosis can add a Rule
+to a confirmed occurrence after the record is finished.
+
 Apply these migrations in order.
 
 1. `202612260011_mistake_book_occurrences.sql`
 2. `202612260012_mistake_book_occurrence_commands.sql`
 3. `202612260013_mistake_book_occurrence_categories.sql`
+4. `202612260014_mistake_book_optional_rules.sql`
 
 Pattern relationship, recurrence display, and primary membership
 reassignment remain scheduled under S3.2 and S3.3.
 
 **Local verification.** `node --test tests/mistake-database.test.mjs tests/mistake-files.test.mjs`
-passed 42 tests. Web lint, build and `git diff --check` passed. Vite
-reported its large-chunk warning. The focused Edge runs passed for
-structured diagnosis, organization, batch selection, Archive filters,
-attachments, and the folder explorer. The structured diagnosis path
-passed at 414 pixels, including opening the four help dialogs with the
-keyboard and searching All Records by confirmed category. The full Record
-Detail suite still reports the existing duplicate-key console warning.
+passed 43 tests. Web lint, build and `git diff --check` passed. Vite
+reported its large-chunk warning. Edge passed 33 of 34 checks across
+Record Detail, Course Library, Inbox, and the dashboard. The structured
+diagnosis test at 414 pixels confirmed and finished with all Rule fields
+blank, then added a partial Rule without changing the primary Pattern or
+completed workflow. The Record Detail suite still reports the existing
+duplicate-key console warning.
 
 ```powershell
 npm.cmd --prefix focuscards-web run lint
@@ -946,8 +953,9 @@ node --test --test-concurrency=1 --test-name-pattern '^(structured diagnosis|org
 **User verification.** After applying the migrations, open a saved
 mistake, classify its type, and save two distinct occurrence drafts.
 Check the Error category and rule help, then confirm one draft with a new
-Pattern and a PDF locator. Correct it with a reason and check its history.
-Confirm or discard the other occurrence before finishing. Check the Error
+Pattern and a PDF locator, leaving Rule blank. Confirm or discard the
+other occurrence before finishing. Reopen the confirmed occurrence with
+Correct diagnosis, add a Rule, and check its history. Check the Error
 categories filter in All Records and Archive. Hosted Supabase and the
 target migrations still await manual verification. The user's commit is
 pending.
@@ -958,7 +966,7 @@ Error Occurrences.
 -   Add occurrence drafts linked to a record; support multiple
     occurrences per record.
 -   Capture first wrong step/belief, evidence, category, cause,
-    correction and trigger/action/verification rule.
+    correction and an optional trigger/action/verification rule.
 -   Support incomplete drafts and keep accepted diagnosis separate from
     pending suggestions.
 -   Support owned Course Library citations/locators.
