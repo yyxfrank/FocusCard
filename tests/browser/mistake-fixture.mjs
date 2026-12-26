@@ -202,6 +202,12 @@ function execute(tx, { pathname, searchParams: params }, body) {
     case '/rest/v1/rpc/mb_record_sources':
       return tx.query('select mb_record_sources($1) as scalar_result',
         [body.p_record]);
+    case '/rest/v1/rpc/mb_document_mistakes':
+      return tx.query('select mb_document_mistakes($1) as scalar_result',
+        [body.p_document]);
+    case '/rest/v1/rpc/mb_linkable_records':
+      return tx.query('select mb_linkable_records($1, $2) as scalar_result',
+        [body.p_document, body.p_text]);
     case '/rest/v1/rpc/mb_save_library_folder':
       return tx.query('select mb_save_library_folder($1,$2,$3,$4,$5,$6) as scalar_result',
         [body.p_kind, body.p_id, body.p_parent, body.p_name, body.p_revision, body.p_archived]);

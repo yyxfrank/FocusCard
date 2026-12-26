@@ -213,7 +213,7 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
             <Attachments key={`${userId}/${record.id}`} userId={userId} recordId={record.id}
               imageOnly={record.captured_text === null} onChanged={refreshAttachmentRevision} />
             <details className={panel} onToggle={event => setSourcesOpen(event.currentTarget.open)}>
-              <summary className="cursor-pointer font-semibold">Course sources</summary>
+              <summary className="cursor-pointer font-semibold">Linked Resources</summary>
               {sourcesOpen && <RecordSources userId={userId} record={record} disabled={busy || conflict}
                 changeCourse={course => perform('course', async signal => {
                   const next = await api.setCourse(record, course, signal);

@@ -663,7 +663,9 @@ owner-only; switching accounts clears private previews.
 
 ### S2.3 --- Course Library and source linking
 
-**Status: AWAITING USER VERIFICATION**
+**Status: DONE**
+
+Committed in `dce1611` (`Add course library`).
 
 **Implementation.** Course Library manages academic years, courses,
 resource types and PDF documents with stable IDs. Folder deletion is
@@ -721,6 +723,60 @@ duplicating its bytes; rename/move preserves identity; page/question
 locators remain attached; cross-course selection is explicit; PDF
 content is isolated from the app origin; unlinking does not delete the
 source.
+
+### S2.3.1 --- Course Library 2.4: Folder Explorer and Bidirectional Mistake Linking
+
+**Status: AWAITING USER VERIFICATION**
+
+**Implementation.** Course Library now renders the existing
+Academic Year → Course → Resource Type hierarchy as a two-panel folder
+explorer with expand/collapse, selected-folder highlighting, breadcrumbs,
+title search with full category paths, contextual three-dot category
+actions and a single-column drill-down layout on mobile. Add PDF
+pre-fills the selected folder. Existing upload, preview, download, move,
+archive, show-archived and folder CRUD workflows are preserved.
+
+Bidirectional linking reuses the existing owner-scoped
+`mb_record_documents` table as the single canonical many-to-many
+relationship; no duplicate relationship table was added. Record Detail's
+Linked Resources section now offers a searchable multi-select document
+picker and shows document paths with a PDF icon. Document management now
+shows Linked Mistakes with a searchable mistake picker, open-record link
+and unlink. Unlinking removes only the relationship rows. Archiving
+either entity preserves links. Multiple locator citations for the same
+record/document pair remain supported and appear as one grouped mistake
+from the document side; unlinking there removes all citation rows for
+that pair. The existing source-conflict foreign key still blocks
+unlinking a citation referenced by a conflict note (existing behavior).
+
+Apply `202612260007_mistake_book_document_mistakes.sql` after
+`202612260006_mistake_book_course_library_commands.sql`. It adds
+owner-scoped read RPCs `mb_document_mistakes` and `mb_linkable_records`
+and no tables or write paths.
+
+**Local verification.** `node --test tests/mistake-files.test.mjs`
+passed 18 tests, including canonical link ownership, duplicate
+prevention, archiving and unlink preservation. `npm.cmd test` passed 107
+tests. Web lint and build passed with the existing chunk size warning.
+The focused Edge suite passed two tests covering desktop folder
+navigation, folder upload, preview/download, link/unlink from both sides,
+duplicate prevention, move, search navigation and mobile drill-down.
+Screenshots were saved under `screenshots/course-library-2.4/`.
+`tests/browser/mistake-detail.mjs` still reports a pre-existing
+duplicate-key console warning in its classification-help subtest; the
+same failure reproduces on unmodified `dce1611`. Hosted Supabase has not
+been verified.
+
+```powershell
+node --test tests/mistake-files.test.mjs
+npm.cmd test
+npm.cmd --prefix focuscards-web run lint
+npm.cmd --prefix focuscards-web run build
+$env:NODE_PATH = Join-Path $env:USERPROFILE '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules'
+$env:BROWSER_CHANNEL = 'msedge'
+$env:FOCUSCARD_ATTACHMENT_SCREENSHOTS = '0'
+node --test --test-concurrency=1 tests/browser/mistake-course-library.mjs
+```
 
 
 ### S2.4 --- Slice 2 integration and Storage acceptance gate

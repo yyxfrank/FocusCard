@@ -510,6 +510,72 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     await assert.rejects(command('begin_file_delete', file), { code: '55000' });
     assert.equal((await resolveDownload(file)).length, 1);
   });
+
+  await t.test('document-mistake links are canonical, owner scoped and survive archiving', async () => {
+    await db.exec('reset role');
+    await db.exec(await readFile(new URL('202612260007_mistake_book_document_mistakes.sql', migrations), 'utf8'));
+    const [owner, other, year, course, folder, file, doc, first, second, otherRecord] =
+      Array.from({ length: 10 }, () => randomUUID());
+    await sql('insert into auth.users values ($1), ($2)', [owner, other]);
+    const documentMistakes = async id => (await sql('select mb_document_mistakes($1) as result', [id]))[0].result;
+    const linkable = async (id, text) => (await sql('select mb_linkable_records($1, $2) as result', [id, text]))[0].result;
+    const link = (id, recordId) => sql('select mb_save_record_document($1,$2,$3,null,null,null,null,true)', [id, recordId, doc]);
+
+    await as(owner);
+    await sql("select mb_save_library_folder('year',$1,null,'IB',null,false)", [year]);
+    await sql("select mb_save_library_folder('course',$1,$2,'Control',null,false)", [course, year]);
+    await sql("select mb_save_library_folder('type',$1,$2,'Handouts',null,false)", [folder, course]);
+    await sql("select mb_reserve_library_document($1,$2,$3,'Paper','official_handout','paper.pdf',20)", [doc, file, folder]);
+    const [{ object_key: key }] = await sql('select object_key from mb_files where id = $1', [file]);
+    await as(owner, 'object.upload');
+    await put(key, owner, { mimetype: 'application/pdf', size: 20 });
+    await command('finalize_file', file);
+    await as(owner);
+    await sql("select mb_create_record($1,'Quadratic sign slip'), mb_create_record($2,'Chain rule mix-up')", [first, second]);
+    assert.deepEqual(await documentMistakes(doc), []);
+    assert.deepEqual((await linkable(doc, '')).map(row => row.id).sort(), [first, second].sort());
+    await link(randomUUID(), first);
+    await link(randomUUID(), second);
+    await assert.rejects(link(randomUUID(), first), { code: '23505' });
+    const linkedRows = await documentMistakes(doc);
+    assert.equal(linkedRows.length, 2);
+    assert.deepEqual(linkedRows.map(row => row.record_id).sort(), [first, second].sort());
+    assert.equal(linkedRows.find(row => row.captured_text === 'Quadratic sign slip').record_id, first);
+
+    await sql('select mb_set_record_archived($1, 1, true)', [second]);
+    const afterArchive = await documentMistakes(doc);
+    assert.equal(afterArchive.length, 2);
+    assert.ok(afterArchive.find(row => row.record_id === second).archived_at);
+    const available = await linkable(doc, '');
+    assert.deepEqual(available.map(row => row.id), [first]);
+    assert.equal(available[0].linked, true);
+    assert.deepEqual((await linkable(doc, 'quadratic')).map(row => row.id), [first]);
+    assert.deepEqual(await linkable(doc, 'no such text'), []);
+
+    await sql("select mb_update_library_document($1, 1, $2, 'Paper', 'official_handout', null, null, null, true)", [doc, folder]);
+    assert.equal((await documentMistakes(doc)).length, 2);
+    assert.equal((await sql('select mb_record_sources($1) as result', [first]))[0].result.links.length, 1);
+
+    await as(other);
+    await sql("select mb_create_record($1,'Other user mistake')", [otherRecord]);
+    assert.deepEqual(await documentMistakes(doc), []);
+    assert.deepEqual((await linkable(doc, '')).map(row => row.id), [otherRecord]);
+    assert.equal((await linkable(doc, ''))[0].linked, false);
+    await assert.rejects(link(randomUUID(), first), { code: 'P0002' });
+    await assert.rejects(link(randomUUID(), otherRecord), { code: 'P0002' });
+    await as(owner);
+    await assert.rejects(link(randomUUID(), otherRecord), { code: 'P0002' });
+    await as(null);
+    await assert.rejects(documentMistakes(doc), { code: '42501' });
+    await assert.rejects(linkable(doc, ''), { code: '42501' });
+
+    await as(owner);
+    const [row] = (await documentMistakes(doc)).filter(item => item.record_id === first);
+    await sql('select mb_delete_record_document($1, $2, $3)', [row.id, first, row.revision]);
+    assert.equal((await documentMistakes(doc)).length, 1);
+    assert.equal((await sql('select count(*)::int as n from mb_records where id = $1', [first]))[0].n, 1);
+    assert.equal((await sql("select count(*)::int as n from mb_documents where id = $1", [doc]))[0].n, 1);
+  });
 });
 
 test('attachment validation applies the image and PDF limits before upload', () => {

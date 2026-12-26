@@ -28,7 +28,7 @@ export default function MistakeBook({ userId, navigation }) {
     <WorkspaceLayout navigation={navigation} busy={busy} bookPage={title} leaveMessage={captureWarning}>
       <main className="h-full overflow-y-auto bg-gray-50 dark:bg-gray-900">
         <h1 className="sr-only">Mistake Book</h1>
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 pt-6 sm:pt-10 pb-12">
+        <div className={`${view === 'library' ? 'max-w-5xl' : 'max-w-3xl'} mx-auto px-4 sm:px-6 pt-6 sm:pt-10 pb-12`}>
           <QuickCapture {...capture} focusOnMount={!returned} />
           <CaptureRecovery api={files} userId={userId} version={capture.recoveryVersion} onRecovered={capture.recovered} />
           <div className="card-views mt-8 flex-wrap gap-2" role="group" aria-label="Mistake Book lists">
@@ -40,7 +40,7 @@ export default function MistakeBook({ userId, navigation }) {
               </button>
             ))}
           </div>
-          {view === 'library' ? <CourseLibrary userId={userId} onBusyChange={setLibraryBusy} />
+          {view === 'library' ? <CourseLibrary userId={userId} onBusyChange={setLibraryBusy} openRecord={setId} />
             : <MistakeRecordList key={view} {...list} api={api} filters={filters} onSearch={setFilters}
               view={view} title={title} openRecord={setId} busy={capture.saving} onBatchBusy={setBatchBusy} />}
         </div>

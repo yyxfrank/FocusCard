@@ -24,6 +24,11 @@ export function typeName(catalog, type) {
   return [course && courseName(catalog, course), type.name].filter(Boolean).join(' / ');
 }
 
+export function documentPath(catalog, doc) {
+  const type = catalog.types.find(item => item.id === doc.resource_type_id);
+  return type ? typeName(catalog, type) : '';
+}
+
 export function activeCourse(catalog, course) {
   return !course.archived_at && catalog.years.some(year => year.id === course.year_id && !year.archived_at);
 }
@@ -73,6 +78,10 @@ export function createMistakeLibraryApi(client, userId) {
     saveConflict: (recordId, note, remove, signal) => call('mb_save_source_conflict', {
       p_id: note.id, p_record: recordId, p_first: note.first || null, p_second: note.second || null,
       p_note: note.text ?? null, p_remove: remove,
+    }, signal),
+    documentMistakes: (documentId, signal) => call('mb_document_mistakes', { p_document: documentId }, signal),
+    linkableRecords: (documentId, text, signal) => call('mb_linkable_records', {
+      p_document: documentId, p_text: text ?? '',
     }, signal),
   };
 }

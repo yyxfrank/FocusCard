@@ -108,12 +108,13 @@ function PdfDialog({ files, doc, startPage, close }) {
   </dialog>;
 }
 
-export function LibraryPdfActions({ files, doc, page }) {
-  const [viewer, setViewer] = useState(null);
+export function LibraryPdfActions({ files, doc, page, autoView }) {
+  const [viewer, setViewer] = useState(autoView ? doc : null);
   const [downloading, setDownloading] = useState(false);
   const [failure, setFailure] = useState(false);
   const request = useRef(null);
   useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => { if (autoView) setViewer(doc); }, [autoView, doc]);
 
   async function download() {
     if (request.current) return;

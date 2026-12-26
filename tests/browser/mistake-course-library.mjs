@@ -6,23 +6,40 @@ import { smallPdfWithPadding } from '../local-storage/file-fixtures.mjs';
 
 const button = (page, name) => page.getByRole('button', { name, exact: true });
 
-test('library PDF uploads once, opens in the canvas viewer and remains linked across courses and moves', { timeout: 90_000 }, async t => {
+async function saveFolder(page, name) {
+  await page.getByLabel('Name', { exact: true }).fill(name);
+  await button(page, 'Save folder').click();
+  await button(page, 'Save folder').waitFor({ state: 'detached' });
+}
+
+async function newFolder(page, menuLabel, item, name) {
+  await button(page, menuLabel).click();
+  await page.getByRole('menuitem', { name: item }).click();
+  await saveFolder(page, name);
+}
+
+test('folder explorer navigates, uploads into the selected folder and links mistakes both ways', { timeout: 120_000 }, async t => {
   const { addAccount, openPage, db } = await startApp(t);
   const owner = await addAccount('course_library');
-  const page = await openPage('/?view=mistake-book', owner, { viewport: { width: 425, height: 840 } });
+  const page = await openPage('/?view=mistake-book', owner);
   await button(page, 'Course Library').click();
 
-  async function folder(kind, name) {
-    await button(page, `New ${kind}`).click();
-    await page.getByLabel('Name', { exact: true }).fill(name);
-    await button(page, 'Save folder').click();
-    await button(page, `Manage ${kind}`).waitFor();
-  }
+  await button(page, 'Category actions').click();
+  await page.getByRole('menuitem', { name: 'New academic year' }).click();
+  await saveFolder(page, 'IB');
+  await newFolder(page, 'Actions for IB', 'New course', 'Control');
+  await newFolder(page, 'Actions for Control', 'New resource type', 'Handouts');
+  await newFolder(page, 'Actions for IB', 'New course', 'Materials');
+  await newFolder(page, 'Actions for Materials', 'New resource type', 'Example Papers');
 
-  await folder('academic year', '2026–27');
-  await folder('course', 'Calculus');
-  await folder('resource type', 'Past papers');
+  const tree = page.getByRole('complementary', { name: 'Folder tree' });
+  await tree.getByRole('button', { name: 'Handouts', exact: true }).click();
+  const crumb = page.getByRole('navigation', { name: 'Folder path' });
+  assert.match(await crumb.innerText(), /Course Library\s*\/\s*IB\s*\/\s*Control\s*\/\s*Handouts/);
+
   await button(page, 'Add PDF').click();
+  await page.getByText('IB / Control / Handouts', { exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Document resource type', { exact: true }).count(), 0);
   const bytes = Buffer.from(await smallPdfWithPadding(20).arrayBuffer());
   await page.getByLabel('PDF file', { exact: true }).setInputFiles({ name: 'Practice.pdf', mimeType: 'application/pdf', buffer: bytes });
   await page.getByLabel('Document title').fill('Practice paper');
@@ -42,37 +59,38 @@ test('library PDF uploads once, opens in the canvas viewer and remains linked ac
   assert.equal(downloaded.suggestedFilename(), 'Practice.pdf');
   assert.ok((await readFile(await downloaded.path())).equals(bytes));
 
-  await folder('resource type', 'Reference');
-  await folder('course', 'Physics');
   const capture = page.getByRole('textbox', { name: 'Quick capture' });
   for (const text of ['A derivative sign error', 'A physics approximation']) {
     await capture.fill(text);
     await button(page, 'Save to Inbox').click();
     await page.getByText('Saved to Inbox', { exact: true }).waitFor();
   }
+
   await button(page, 'Inbox').click();
+  await page.getByRole('button', { name: /A derivative sign error/ }).click();
+  await page.getByText('Linked Resources', { exact: true }).click();
+  await page.getByLabel('Record course').selectOption({ label: 'IB / Control' });
+  await button(page, 'Save course').click();
+  await page.getByText('Course saved.', { exact: true }).waitFor();
 
-  async function openSources(text, course) {
-    await page.getByRole('button', { name: new RegExp(text) }).click();
-    await page.getByText('Course sources', { exact: true }).click();
-    await page.getByLabel('Record course').selectOption({ label: `2026–27 / ${course}` });
-    await button(page, 'Save course').click();
-    await page.getByText('Course saved.', { exact: true }).waitFor();
-    await button(page, 'Add source').click();
-  }
+  await button(page, '+ Link course material').click();
+  const picker = page.getByRole('dialog', { name: 'Link course material' });
+  await picker.getByRole('checkbox', { name: /Practice paper/ }).check();
+  await button(picker, 'Link selected (1)').click();
+  await picker.waitFor({ state: 'detached' });
+  await page.getByText('IB / Control / Handouts · Official handout', { exact: true }).waitFor();
+  await button(page, 'Edit locator').click();
+  await page.getByLabel('Page number').fill('1');
+  await page.getByLabel('Question locator').fill('Q1');
+  await button(page, 'Save locator').click();
+  await page.getByText('Page 1 · Question Q1', { exact: true }).waitFor();
 
-  async function link(question) {
-    await page.getByLabel('Library document').selectOption({ label: 'Practice paper' });
-    await page.getByLabel('Page number').fill('1');
-    await page.getByLabel('Question locator').fill(question);
-    await button(page, 'Link source').click();
-    await page.getByText(`Page 1 · Question ${question}`, { exact: true }).waitFor();
-  }
-
-  await openSources('A derivative sign error', 'Calculus');
-  await link('Q1');
-  await button(page, 'Add source').click();
-  await link('Q2');
+  await button(page, 'Add citation with locator').click();
+  await page.getByLabel('Library document').selectOption({ label: 'Practice paper' });
+  await page.getByLabel('Page number').fill('1');
+  await page.getByLabel('Question locator').fill('Q2');
+  await button(page, 'Link source').click();
+  await page.getByText('Page 1 · Question Q2', { exact: true }).waitFor();
   await button(page, 'Add conflict note').click();
   await page.getByLabel('First citation').selectOption({ index: 1 });
   await page.getByLabel('Second citation').selectOption({ index: 1 });
@@ -81,33 +99,93 @@ test('library PDF uploads once, opens in the canvas viewer and remains linked ac
   await page.getByText('Check which approximation each question assumes.', { exact: true }).waitFor();
   await button(page, 'Back to Inbox').click();
 
-  await openSources('A physics approximation', 'Physics');
-  assert.equal(await page.getByLabel('Library document').locator('option').count(), 1);
-  await page.getByLabel('Browse another course').check();
-  await page.getByLabel('Course to browse').selectOption({ label: '2026–27 / Calculus' });
-  await link('Q3');
-  assert.deepEqual((await db.query('select count(*)::int as links, count(distinct document_id)::int as documents from mb_record_documents')).rows,
-    [{ links: 3, documents: 1 }]);
-  assert.equal((await db.query('select count(*)::int as n from mb_files')).rows[0].n, 1);
-
-  await page.getByText('Course sources', { exact: true }).click();
-  await button(page, 'Back to Inbox').click();
   await button(page, 'Course Library').click();
-  await page.getByLabel('Academic year', { exact: true }).selectOption({ label: '2026–27' });
-  await page.getByLabel('Course', { exact: true }).selectOption({ label: 'Calculus' });
-  await page.getByLabel('Resource type', { exact: true }).selectOption({ label: 'Past papers' });
+  await page.getByRole('button', { name: 'Expand IB', exact: true }).click();
+  await page.getByRole('button', { name: 'Expand Control', exact: true }).click();
+  await tree.getByRole('button', { name: 'Handouts', exact: true }).click();
   await button(page, 'Manage document').click();
+  const linked = page.getByRole('region', { name: 'Linked mistakes' });
+  await linked.getByText('Linked Mistakes (1)', { exact: true }).waitFor();
+  await linked.getByText('A derivative sign error', { exact: true }).waitFor();
+
+  await button(linked, '+ Link existing mistake').click();
+  const mistakePicker = page.getByRole('dialog', { name: 'Link existing mistake' });
+  await mistakePicker.getByLabel('Search mistakes').fill('physics');
+  await mistakePicker.getByRole('checkbox', { name: /A physics approximation/ }).check();
+  await button(mistakePicker, 'Link selected (1)').click();
+  await mistakePicker.waitFor({ state: 'detached' });
+  await linked.getByText('Linked Mistakes (2)', { exact: true }).waitFor();
+  await linked.getByText('A physics approximation', { exact: true }).waitFor();
+
+  await button(linked, '+ Link existing mistake').click();
+  const duplicatePicker = page.getByRole('dialog', { name: 'Link existing mistake' });
+  await duplicatePicker.getByLabel('Search mistakes').fill('derivative');
+  assert.equal(await duplicatePicker.getByRole('checkbox', { name: /A derivative sign error/ }).isDisabled(), true);
+  await button(duplicatePicker, 'Cancel').click();
+
+  page.once('dialog', dialog => dialog.accept());
+  await linked.getByRole('listitem').filter({ hasText: 'A physics approximation' }).getByRole('button', { name: 'Unlink', exact: true }).click();
+  await linked.getByText('Linked Mistakes (1)', { exact: true }).waitFor();
+  assert.equal((await db.query("select count(*)::int as n from mb_record_documents l join mb_records r on r.id = l.record_id where r.captured_text = 'A physics approximation'")).rows[0].n, 0);
+
   await page.getByLabel('Document title').fill('Renamed paper');
-  await page.getByLabel('Document resource type').selectOption({ label: '2026–27 / Calculus / Reference' });
+  await page.getByLabel('Document resource type').selectOption({ label: 'IB / Materials / Example Papers' });
   await button(page, 'Save document').click();
   await page.getByText('Renamed paper', { exact: true }).waitFor();
-  await button(page, 'Inbox').click();
-  await page.getByRole('button', { name: /A physics approximation/ }).click();
-  await page.getByText('Course sources', { exact: true }).click();
-  await page.getByText('Renamed paper', { exact: true }).waitFor();
-  await page.getByText('Page 1 · Question Q3', { exact: true }).waitFor();
-  page.once('dialog', dialog => dialog.accept());
-  await button(page, 'Unlink source').click();
-  await page.getByText('No linked documents.', { exact: true }).waitFor();
+  assert.match(await crumb.innerText(), /Course Library\s*\/\s*IB\s*\/\s*Materials\s*\/\s*Example Papers/);
   assert.equal((await db.query('select count(*)::int as n from mb_files')).rows[0].n, 1);
+  assert.equal((await db.query('select count(distinct document_id)::int as n from mb_record_documents')).rows[0].n, 1);
+
+  await page.getByLabel('Search documents').fill('Renamed');
+  await page.getByRole('button', { name: /IB \/ Materials \/ Example Papers \/ Renamed paper/, exact: false }).click();
+  const reopened = page.getByRole('dialog', { name: 'Renamed paper' });
+  await reopened.waitFor();
+  await button(reopened, 'Close PDF').click();
+
+  await button(page, 'Manage document').click();
+  const linkedAgain = page.getByRole('region', { name: 'Linked mistakes' });
+  await linkedAgain.getByText('A derivative sign error', { exact: true }).waitFor();
+  await button(linkedAgain, 'Open mistake').click();
+  await page.getByText('Linked Resources', { exact: true }).click();
+  const resources = page.getByRole('region', { name: 'Linked Resources' });
+  await resources.getByText('Renamed paper', { exact: true }).first().waitFor();
+  page.once('dialog', dialog => dialog.accept());
+  await button(page, 'Remove conflict note').click();
+  await page.getByText('Check which approximation each question assumes.', { exact: true }).waitFor({ state: 'detached' });
+  assert.equal(await resources.getByRole('button', { name: 'Unlink', exact: true }).count(), 2);
+  page.once('dialog', dialog => dialog.accept());
+  await resources.getByRole('button', { name: 'Unlink', exact: true }).first().click();
+  await resources.getByText('Page 1 · Question Q1', { exact: true }).waitFor({ state: 'detached' });
+  page.once('dialog', dialog => dialog.accept());
+  await button(resources, 'Unlink').click();
+  await page.getByText('No linked resources.', { exact: true }).waitFor();
+  assert.equal((await db.query('select count(*)::int as n from mb_record_documents')).rows[0].n, 0);
+  assert.equal((await db.query('select count(*)::int as n from mb_documents')).rows[0].n, 1);
+});
+
+test('mobile folder explorer drills into folders and shows documents', { timeout: 60_000 }, async t => {
+  const { addAccount, openPage } = await startApp(t);
+  const owner = await addAccount('course_library_mobile');
+  const page = await openPage('/?view=mistake-book', owner, { viewport: { width: 425, height: 840 } });
+  await button(page, 'Course Library').click();
+
+  await button(page, 'Category actions').click();
+  await page.getByRole('menuitem', { name: 'New academic year' }).click();
+  await saveFolder(page, 'IA');
+  await newFolder(page, 'Actions for IA', 'New course', 'Engineering');
+  await newFolder(page, 'Actions for Engineering', 'New resource type', 'Lecture Notes');
+
+  const tree = page.getByRole('complementary', { name: 'Folder tree' });
+  const docs = page.getByRole('region', { name: 'Library documents' });
+  assert.equal(await tree.isVisible(), false);
+  assert.equal(await docs.isVisible(), true);
+  await page.getByText('No documents in this resource type.', { exact: true }).waitFor();
+
+  await button(page, '← Folders').click();
+  assert.equal(await tree.isVisible(), true);
+  assert.equal(await docs.isVisible(), false);
+  await tree.getByRole('button', { name: 'Lecture Notes', exact: true }).click();
+  assert.equal(await tree.isVisible(), false);
+  assert.equal(await docs.isVisible(), true);
+  assert.match(await page.getByRole('navigation', { name: 'Folder path' }).innerText(), /IA\s*\/\s*Engineering\s*\/\s*Lecture Notes/);
 });
