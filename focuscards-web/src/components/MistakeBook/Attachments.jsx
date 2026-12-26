@@ -9,6 +9,22 @@ const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 const size = bytes => bytes < 1024 ? `${bytes} B` : bytes < 1048576
   ? `${(bytes / 1024).toFixed(1)} KiB` : `${(bytes / 1048576).toFixed(1)} MiB`;
 
+function saveAttachment(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.hidden = true;
+  try {
+    document.body.append(link);
+    link.click();
+  } finally {
+    link.remove();
+    // Give the browser time to open the Blob before revoking its URL.
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
 function Preview({ api, file, close }) {
   const dialog = useRef(null);
   const [result, setResult] = useState(null);
@@ -66,7 +82,10 @@ export default function Attachments({ userId, recordId }) {
   const [notice, setNotice] = useState(null);
   const [listError, setListError] = useState(false);
   const [preview, setPreview] = useState(null);
+  const [downloads, setDownloads] = useState({});
   const request = useRef(null);
+  const downloadRequests = useRef(new Map());
+  const previewId = useRef(null);
   const picker = useRef(null);
 
   const refresh = useCallback(async signal => {
@@ -84,7 +103,7 @@ export default function Attachments({ userId, recordId }) {
     if (request.current) return;
     const controller = new AbortController();
     const { signal } = controller;
-    request.current = controller;
+    request.current = { controller, action };
     setBusy(action);
     setNotice(null);
     try {
@@ -106,10 +125,49 @@ export default function Attachments({ userId, recordId }) {
   useEffect(() => {
     void run('loading', refresh);
     return () => {
-      request.current?.abort();
+      request.current?.controller.abort();
       request.current = null;
     };
   }, [run, refresh]);
+
+  useEffect(() => {
+    const active = downloadRequests.current;
+    return () => {
+      for (const controller of active.values()) controller.abort();
+      active.clear();
+    };
+  }, []);
+
+  function openPreview(file) {
+    if (request.current || previewId.current || downloadRequests.current.has(file.id)) return;
+    previewId.current = file.id;
+    setPreview(file);
+  }
+
+  function closePreview() {
+    previewId.current = null;
+    setPreview(null);
+  }
+
+  async function download(file) {
+    const active = downloadRequests.current;
+    if (active.has(file.id) || previewId.current === file.id || request.current?.action === file.id) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    active.set(file.id, controller);
+    const update = value => setDownloads(previous => ({ ...previous, [file.id]: value }));
+    update({ loading: true });
+    let failure;
+    try {
+      const { blob } = await api.download(file.id, { signal });
+      if (!signal.aborted) saveAttachment(blob, file.original_filename);
+    } catch (error) {
+      failure = { error: error.status ? error.message : 'Could not download this attachment. Try again.' };
+    } finally {
+      if (active.get(file.id) === controller) active.delete(file.id);
+      if (!signal.aborted) update(failure);
+    }
+  }
 
   function upload(jobs) {
     void run('upload', async signal => {
@@ -156,7 +214,8 @@ export default function Attachments({ userId, recordId }) {
   }
 
   function remove(file) {
-    if (request.current || (file.state !== 'deleting' && !window.confirm(`Delete “${file.original_filename}”?`))) return;
+    if (request.current || previewId.current === file.id || downloadRequests.current.has(file.id)) return;
+    if (file.state !== 'deleting' && !window.confirm(`Delete “${file.original_filename}”?`)) return;
     void run(file.id, async signal => {
       try {
         const result = await api.remove(file.id, signal);
@@ -196,8 +255,13 @@ export default function Attachments({ userId, recordId }) {
         <div className="flex flex-wrap items-center gap-2">
           <span className={muted}>{busy === file.id || file.state === 'deleting' ? 'Deleting'
             : file.state === 'pending' ? 'Upload pending' : 'Ready'}</span>
-          {file.state === 'ready' && <button type="button" className={button} disabled={!!busy}
-            aria-label={`Preview ${file.original_filename}`} onClick={() => setPreview(file)}>Preview</button>}
+          {file.state === 'ready' && <>
+            <button type="button" className={button} disabled={!!busy || preview?.id === file.id || downloads[file.id]?.loading}
+              aria-label={`Preview ${file.original_filename}`} onClick={() => openPreview(file)}>Preview</button>
+            <button type="button" className={button} disabled={busy === file.id || preview?.id === file.id || downloads[file.id]?.loading}
+              aria-label={`Download ${file.original_filename}`} aria-busy={!!downloads[file.id]?.loading}
+              onClick={() => download(file)}>{downloads[file.id]?.loading ? 'Downloading…' : 'Download'}</button>
+          </>}
           {file.state === 'pending' && <>
             <button type="button" className={button} disabled={!!busy} onClick={() => run('recover', async signal => {
               const result = await api.recover(file.id, signal);
@@ -210,10 +274,13 @@ export default function Attachments({ userId, recordId }) {
                 onChange={event => { select([...event.target.files], file); event.target.value = ''; }} />
             </label>
           </>}
-          <button type="button" className={button} disabled={!!busy}
+          <button type="button" className={button} disabled={!!busy || preview?.id === file.id || downloads[file.id]?.loading}
             aria-label={`${file.state === 'deleting' ? 'Retry deletion of' : 'Delete'} ${file.original_filename}`}
             onClick={() => remove(file)}>{file.state === 'deleting' ? 'Retry deletion' : 'Delete'}</button>
         </div>
+        {file.state === 'ready' && downloads[file.id]?.error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">
+          {downloads[file.id].error}
+        </p>}
       </li>)}
     </ul>}
     {!!queue.length && <ul aria-label="Upload queue" className="mt-2 space-y-2">
@@ -225,6 +292,6 @@ export default function Attachments({ userId, recordId }) {
       </li>)}
     </ul>}
     {notice && <p role={notice.error ? 'alert' : 'status'} className="mt-2">{notice.message}</p>}
-    {preview && <Preview key={preview.id} api={api} file={preview} close={() => setPreview(null)} />}
+    {preview && <Preview key={preview.id} api={api} file={preview} close={closePreview} />}
   </section>;
 }

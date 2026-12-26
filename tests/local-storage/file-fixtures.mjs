@@ -1,7 +1,7 @@
 export const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j0XcAAAAASUVORK5CYII=', 'base64');
 
-export function smallPdfWithPadding() {
-  const stream = Buffer.alloc(7 * 1024 * 1024, 32);
+export function smallPdfWithPadding(streamBytes = 7 * 1024 * 1024) {
+  const stream = Buffer.alloc(streamBytes, 32);
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Count 1 /Kids [3 0 R] >>',

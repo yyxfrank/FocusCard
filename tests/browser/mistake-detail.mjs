@@ -12,7 +12,7 @@ test('record attachments upload, reopen, preview, download and delete through th
   const owner = await addAccount('attachment_owner');
   const origin = 'https://fixture.supabase.invalid';
   const page = await openPage('/?view=mistake-book', owner, {
-    expectedUnavailable: ['/storage/v1/object/mistake-book', '/rest/v1/rpc/mb_finalize_file'],
+    expectedUnavailable: ['/storage/v1/object/mistake-book', '/rest/v1/rpc/mb_finalize_file', '/functions/v1/mistake-file-download/'],
   });
   await page.getByRole('textbox', { name: 'Quick capture' }).fill('Check the sign convention in the worked example.');
   await button(page, 'Save to Inbox').click();
@@ -32,14 +32,20 @@ test('record attachments upload, reopen, preview, download and delete through th
     context.fillRect(0, 0, 16, 16);
     return image.toDataURL(type).split(',')[1];
   }, type), 'base64');
-  const pdf = Buffer.from(await smallPdfWithPadding().arrayBuffer());
+  const pdf = Buffer.from(await smallPdfWithPadding(29 * 1024 * 1024).arrayBuffer());
+  const originals = new Map([
+    ['Original work.png', png],
+    ['Free-body diagram.jpg', await raster('image/jpeg')],
+    ['Sign convention.webp', await raster('image/webp')],
+    ['Worked example.pdf', pdf],
+  ]);
   await page.route(origin + '/storage/v1/object/mistake-book/**', route => route.fulfill({
     status: 503, json: { message: 'Temporary upload failure' },
   }), { times: 1 });
   await picker.setInputFiles([
     { name: 'Original work.png', mimeType: 'image/png', buffer: png },
-    { name: 'Free-body diagram.jpg', mimeType: 'image/jpeg', buffer: await raster('image/jpeg') },
-    { name: 'Sign convention.webp', mimeType: 'image/webp', buffer: await raster('image/webp') },
+    { name: 'Free-body diagram.jpg', mimeType: 'image/jpeg', buffer: originals.get('Free-body diagram.jpg') },
+    { name: 'Sign convention.webp', mimeType: 'image/webp', buffer: originals.get('Sign convention.webp') },
     { name: 'Worked example.pdf', mimeType: 'application/pdf', buffer: pdf },
   ]);
   const retry = section.getByRole('button', { name: 'Retry upload', exact: true });
@@ -61,6 +67,56 @@ test('record attachments upload, reopen, preview, download and delete through th
   assert.equal(rows.find(row => row.original_filename === 'Original work.png').id, pending.id);
   assert.equal(new Set(rows.map(row => row.record_id)).size, 1);
 
+  const pngDownload = button(page, 'Download Original work.png');
+  const pngRoute = origin + '/functions/v1/mistake-file-download/' + pending.id;
+  await page.route(pngRoute, route => route.fulfill({ status: 503 }), { times: 1 });
+  await pngDownload.click();
+  await section.getByRole('alert').getByText('Unable to read this file. Try again.').waitFor();
+  await page.evaluate(() => {
+    const create = URL.createObjectURL;
+    const revoke = URL.revokeObjectURL;
+    window.attachmentBlobUrls = new Set();
+    URL.createObjectURL = blob => {
+      const url = create(blob);
+      window.attachmentBlobUrls.add(url);
+      return url;
+    };
+    URL.revokeObjectURL = url => {
+      window.attachmentBlobUrls.delete(url);
+      revoke(url);
+    };
+  });
+  const release = Promise.withResolvers();
+  let pngRequests = 0;
+  const slowDownload = async route => {
+    pngRequests++;
+    await release.promise;
+    await route.fallback();
+  };
+  await page.route(pngRoute, slowDownload);
+  for (const [filename, original] of originals) {
+    const saving = page.waitForEvent('download');
+    await button(page, `Download ${filename}`).click();
+    if (filename === 'Original work.png') {
+      try {
+        assert.equal(await pngDownload.textContent(), 'Downloading…');
+        assert.ok(await pngDownload.isDisabled());
+        assert.ok(await button(page, 'Preview Original work.png').isDisabled());
+        assert.ok(await button(page, 'Delete Original work.png').isDisabled());
+        assert.ok(await button(page, 'Download Worked example.pdf').isEnabled());
+        await pngDownload.evaluate(element => element.click());
+      } finally {
+        release.resolve();
+      }
+    }
+    const download = await saving;
+    assert.equal(download.suggestedFilename(), filename);
+    assert.ok((await readFile(await download.path())).equals(original), `${filename} has the original bytes`);
+  }
+  await page.unroute(pngRoute, slowDownload);
+  assert.equal(pngRequests, 1);
+  await page.waitForFunction(() => window.attachmentBlobUrls.size === 0);
+
   if (process.env.FOCUSCARD_ATTACHMENT_SCREENSHOTS === '1') {
     const dir = new URL('../../screenshots/mistake-attachments/', import.meta.url);
     await mkdir(dir, { recursive: true });
@@ -79,6 +135,8 @@ test('record attachments upload, reopen, preview, download and delete through th
   }
 
   await button(page, 'Preview Original work.png').click();
+  assert.ok(await pngDownload.isDisabled());
+  assert.ok(await button(page, 'Delete Original work.png').isDisabled());
   const image = page.getByRole('dialog').getByRole('img', { name: 'Original work.png' });
   await image.waitFor();
   const bytes = await image.evaluate(async img => {
@@ -88,6 +146,8 @@ test('record attachments upload, reopen, preview, download and delete through th
   assert.deepEqual(bytes, [...png]);
   await page.keyboard.press('Escape');
   await page.getByRole('dialog').waitFor({ state: 'hidden' });
+  assert.ok(await pngDownload.isEnabled());
+  assert.ok(await button(page, 'Delete Original work.png').isEnabled());
 
   await button(page, 'Preview Worked example.pdf').click();
   const dialog = page.getByRole('dialog');
@@ -99,11 +159,20 @@ test('record attachments upload, reopen, preview, download and delete through th
   assert.ok((await readFile(await download.path())).equals(pdf));
   await button(page, 'Close preview').click();
 
-  await page.route(origin + '/storage/v1/object/mistake-book', route => route.fulfill({
-    status: 503, json: { message: 'Temporary deletion failure' },
-  }), { times: 1 });
+  const releaseDelete = Promise.withResolvers();
+  await page.route(origin + '/storage/v1/object/mistake-book', async route => {
+    await releaseDelete.promise;
+    await route.fulfill({ status: 503, json: { message: 'Temporary deletion failure' } });
+  }, { times: 1 });
   page.once('dialog', confirmation => confirmation.accept());
   await button(page, 'Delete Original work.png').click();
+  try {
+    assert.ok(await pngDownload.isDisabled());
+    assert.ok(await button(page, 'Preview Original work.png').isDisabled());
+    assert.ok(await button(page, 'Delete Original work.png').isDisabled());
+  } finally {
+    releaseDelete.resolve();
+  }
   const retryDelete = button(page, 'Retry deletion of Original work.png');
   await retryDelete.waitFor();
   assert.equal(await section.getByRole('heading', { name: 'Attachments (4)' }).count(), 1);
