@@ -88,6 +88,21 @@ function DiagnosisHistory({ entries, documents, files }) {
   </details>;
 }
 
+function MembershipHistory({ entries }) {
+  if (!entries?.length) return null;
+  return <details>
+    <summary className="cursor-pointer">Pattern membership history</summary>
+    <ul className="mt-2 space-y-1">
+      {entries.map(entry => <li key={entry.id}>
+        <p>{entry.action === 'reassign'
+          ? `Reassigned from ${entry.previous_pattern_title ?? 'Unavailable Pattern'} to ${entry.new_pattern_title ?? 'Unavailable Pattern'}`
+          : `Membership voided (previously ${entry.previous_pattern_title ?? 'Unavailable Pattern'})`}
+          {' · '}<time dateTime={entry.created_at}>{new Date(entry.created_at).toLocaleString()}</time></p>
+      </li>)}
+    </ul>
+  </details>;
+}
+
 function CitationEditor({ citations, catalog, courseId, failure, setCitations }) {
   const id = useId();
   const [crossCourse, setCrossCourse] = useState(false);
@@ -243,6 +258,12 @@ export default function Occurrences({ api, userId, record, disabled, save, finis
   const [catalog, setCatalog] = useState(null);
   const [catalogError, setCatalogError] = useState(false);
   const [editor, setEditor] = useState(null);
+  const [membershipEditor, setMembershipEditor] = useState(null);
+  const [membershipPattern, setMembershipPattern] = useState('');
+  const [membershipNewTitle, setMembershipNewTitle] = useState('');
+  const [membershipBusy, setMembershipBusy] = useState(false);
+  const [membershipFeedback, setMembershipFeedback] = useState(null);
+  const membershipRequest = useRef(null);
   const [retry, setRetry] = useState(0);
   const { id, revision } = record;
 
@@ -271,18 +292,47 @@ export default function Occurrences({ api, userId, record, disabled, save, finis
     return () => controller.abort();
   }, [library, needsCatalog, retry]);
 
+  useEffect(() => () => membershipRequest.current?.abort(), []);
+
   const items = data?.occurrences ?? [];
   const documents = new Map(catalog?.documents.map(doc => [doc.id, doc]));
   const patterns = new Map(data?.patterns.map(pattern => [pattern.id, pattern.title]));
   const hasConfirmed = items.some(item => item.confirmed_at && !item.voided_at);
   const hasDrafts = items.some(item => !item.confirmed_at && !item.voided_at);
   const canFinish = record.workflow !== 'complete' && !!record.kind && hasConfirmed && !hasDrafts;
-  const locked = disabled || loading || failure;
+  const locked = disabled || loading || failure || membershipBusy;
+
+  async function changeMembership(task, message) {
+    if (locked) return;
+    const controller = new AbortController();
+    membershipRequest.current = controller;
+    setMembershipBusy(true);
+    setMembershipFeedback(null);
+    try {
+      await task(controller.signal);
+      if (controller.signal.aborted) return;
+      setMembershipEditor(null);
+      setMembershipPattern('');
+      setMembershipNewTitle('');
+      setMembershipFeedback({ message });
+      setRetry(value => value + 1);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      const text = error.code === 'P0001' ? 'This mistake instance changed in another session. Refresh before trying again.'
+        : error.code === '23505' ? 'A Pattern with this title already exists.'
+        : error.code === 'P0002' ? 'That Pattern is unavailable or retired. Choose another active Pattern.'
+          : error.code === '22023' ? error.message : 'Couldn’t update Pattern membership. Try again.';
+      setMembershipFeedback({ error: true, message: text });
+    } finally {
+      membershipRequest.current = null;
+      if (!controller.signal.aborted) setMembershipBusy(false);
+    }
+  }
 
   return <section className={`${className} space-y-3`} aria-labelledby="error-occurrences-heading">
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h2 id="error-occurrences-heading" className="font-semibold">Mistake instances</h2>
-      <button type="button" className={button} disabled={locked || !!editor} onClick={() => {
+      <button type="button" className={button} disabled={locked || !!editor || !!membershipEditor} onClick={() => {
         if (items.length && !window.confirm('Add a separate mistake instance? Use Correct diagnosis to edit an existing one.')) return;
         setEditor({ id: crypto.randomUUID(), mode: 'draft' });
       }}>{items.length ? 'Add separate mistake instance' : 'Add mistake instance'}</button>
@@ -291,23 +341,78 @@ export default function Occurrences({ api, userId, record, disabled, save, finis
       onClick={() => setRetry(value => value + 1)}>Retry diagnoses</button></p>
       : loading ? <p role="status">Loading diagnoses…</p> : null}
     {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>}
+    {membershipFeedback && <p role={membershipFeedback.error ? 'alert' : 'status'}>{membershipFeedback.message}</p>}
     {!!items.length && <ul className="space-y-3" aria-label="Mistake instances">
       {items.map(item => <li key={item.id} className="space-y-2 rounded-md border border-gray-200 p-3 dark:border-gray-700">
         <p className="flex flex-wrap justify-between gap-2 font-medium">
           <span className="wrap-anywhere">{item.wrong_step || 'Incomplete mistake instance'}</span>
           <span>{item.voided_at ? 'Voided' : item.confirmed_at ? 'Confirmed' : 'Draft'}</span>
         </p>
-        {item.pattern_id && <p>Primary Pattern: <button type="button" className="underline disabled:opacity-50"
+        {item.pattern_id && !item.membership_voided_at && <p>Primary Pattern: <button type="button" className="underline disabled:opacity-50"
           disabled={disabled} onClick={() => openPattern(item.pattern_id)}>{patterns.get(item.pattern_id)}</button></p>}
+        {item.pattern_id && item.membership_voided_at && <p>Primary Pattern: Unassigned (membership voided; previously {patterns.get(item.pattern_id)})</p>}
         <DiagnosisText item={item} showWrongStep={false} />
         <CitationList sources={item.sources} documents={documents} files={files} />
         <DiagnosisHistory entries={item.history} documents={documents} files={files} />
+        <MembershipHistory entries={item.membership_history} />
+        {membershipEditor === item.id && <form aria-label="Reassign Pattern" className="space-y-2 rounded border border-gray-200 p-2 dark:border-gray-700"
+          onSubmit={event => {
+            event.preventDefault();
+            if (!membershipPattern || (membershipPattern === 'new' && !membershipNewTitle.trim())) return;
+            void changeMembership(signal => membershipPattern === 'new'
+              ? api.createAndReassignOccurrencePattern(item.id, item.revision, membershipNewTitle.trim(), signal)
+              : api.reassignOccurrencePattern(item.id, item.revision, membershipPattern, signal),
+            'Pattern membership updated.');
+          }}>
+          <label className="block">New Primary Pattern
+            <select className={control} value={membershipPattern} disabled={membershipBusy}
+              onChange={event => {
+                const value = event.target.value;
+                setMembershipPattern(value);
+                if (value === 'new' && !membershipNewTitle) {
+                  setMembershipNewTitle((item.wrong_step ?? '').trim().slice(0, 180));
+                }
+              }}>
+              <option value="">Choose a Pattern</option>
+              {(data?.patterns ?? []).filter(pattern => !pattern.retired_at
+                && (item.membership_voided_at || pattern.id !== item.pattern_id)).map(pattern => <option key={pattern.id} value={pattern.id}>
+                {pattern.title}
+              </option>)}
+              <option value="new">Create new Pattern</option>
+            </select>
+          </label>
+          {membershipPattern === 'new' && <label className="block">New Pattern title
+            <input className={control} value={membershipNewTitle} maxLength={180} disabled={membershipBusy}
+              onChange={event => setMembershipNewTitle(event.target.value)} />
+          </label>}
+          <div className="flex flex-wrap gap-2">
+            <button type="submit" className={primary}
+              disabled={!membershipPattern || (membershipPattern === 'new' && !membershipNewTitle.trim()) || membershipBusy}>
+              Confirm reassignment
+            </button>
+            <button type="button" className={button} disabled={membershipBusy}
+              onClick={() => { setMembershipEditor(null); setMembershipPattern(''); setMembershipNewTitle(''); }}>Cancel</button>
+          </div>
+        </form>}
         {!item.voided_at && <div className="flex flex-wrap gap-2">
           <button type="button" className={button} disabled={locked || !!editor} onClick={() => setEditor({
             id: item.id, item, mode: item.confirmed_at ? 'correct' : 'draft',
           })}>{item.confirmed_at ? 'Correct diagnosis' : 'Edit mistake instance draft'}</button>
           <button type="button" className={button} disabled={locked || !!editor}
             onClick={() => setEditor({ id: item.id, item, mode: 'void' })}>{item.confirmed_at ? 'Void mistake instance' : 'Discard draft'}</button>
+          {item.confirmed_at && <button type="button" className={button}
+            disabled={locked || !!editor || !!membershipEditor} onClick={() => {
+              setMembershipFeedback(null);
+              setMembershipPattern('');
+              setMembershipNewTitle('');
+              setMembershipEditor(membershipEditor === item.id ? null : item.id);
+            }}>Reassign Pattern</button>}
+          {item.confirmed_at && !item.membership_voided_at && <button type="button" className={button}
+            disabled={locked || !!editor || !!membershipEditor} onClick={() => {
+              if (!window.confirm(`Void the Pattern membership for “${item.wrong_step || 'this mistake instance'}”? The mistake instance and its diagnosis will remain.`)) return;
+              void changeMembership(signal => api.voidOccurrencePattern(item.id, item.revision, signal),
+                'Pattern membership voided.');
+            }}>Void Pattern membership</button>}
         </div>}
       </li>)}
     </ul>}

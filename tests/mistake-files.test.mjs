@@ -1284,6 +1284,156 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     await as(alice);
     assert.equal((await detail('diffusion')).count, 4);
   });
+
+  await t.test('reassigns and voids Pattern membership with history and updated evidence counts', async () => {
+    await db.exec('reset role');
+    await db.exec(await readFile(new URL('202612260019_mistake_book_pattern_membership.sql', migrations), 'utf8'));
+    await db.exec(await readFile(new URL('202612260020_mistake_book_reassign_new_pattern.sql', migrations), 'utf8'));
+    const [patternA, patternB, patternC, bobPattern, r1, r2, o1, o2, o3, draft, stopped] =
+      Array.from({ length: 11 }, () => randomUUID());
+    await sql(`insert into mb_patterns (id,user_id,title,retired_at) values
+      ($1,$5,'Member A',null), ($2,$5,'Member B',null), ($3,$5,'Member C',now()), ($4,$6,'Bob Member',null)`,
+    [patternA, patternB, patternC, bobPattern, alice, bob]);
+    await sql(`insert into mb_records (id,user_id,captured_text,published_at,kind)
+      values ($1,$3,'Membership record one',now(),'problem'), ($2,$3,'Membership record two',now(),'problem')`,
+    [r1, r2, alice]);
+    await sql(`insert into mb_occurrences
+      (id,user_id,record_id,observed_at,wrong_step,evidence,category,cause,correction,pattern_id,confirmed_at,voided_at)
+      values
+        ($1,$6,$7,now(),'Occurrence one','Evidence one','reasoning_error','Cause one','Correction one',$9,now(),null),
+        ($2,$6,$7,now(),'Occurrence two','Evidence two','execution_error','Cause two','Correction two',$10,now(),null),
+        ($3,$6,$8,now(),'Occurrence three','Evidence three','condition_omission','Cause three','Correction three',$10,now(),null),
+        ($4,$6,$8,now(),'Draft occurrence','Draft evidence',null,null,null,null,null,null),
+        ($5,$6,$8,now(),'Stopped occurrence','Stopped evidence','knowledge_gap','Cause stopped','Correction stopped',$9,now(),now())`,
+    [o1, o2, o3, draft, stopped, alice, r1, r2, patternA, patternB]);
+    await sql("update mb_records set workflow = 'complete' where id = $1", [r1]);
+
+    await as(alice);
+    const reassign = (id, revision, pattern) => sql('select * from mb_reassign_occurrence_pattern($1,$2,$3)', [id, revision, pattern]);
+    const voidMembership = (id, revision) => sql('select * from mb_void_occurrence_pattern($1,$2)', [id, revision]);
+    const catalog = async () => (await sql('select mb_pattern_catalog() as result'))[0].result;
+    const counts = async id => (await catalog()).patterns.filter(pattern => pattern.id === id).map(pattern => pattern.direct_count);
+    const evidence = async pattern => (await sql('select mb_search_pattern_evidence($1,$2::jsonb,$3,$4) as result',
+      [pattern, '{}', null, null]))[0].result;
+    const history = id => sql(`select action, previous_pattern_id, new_pattern_id, created_at
+      from mb_pattern_membership_history where user_id = $1 and occurrence_id = $2 order by created_at, id`, [alice, id]);
+    const diagnosis = async () => (await sql('select mb_record_diagnosis($1) as result', [r1]))[0].result;
+
+    assert.deepEqual([(await counts(patternA))[0], (await counts(patternB))[0]], [1, 2]);
+    const movedRows = await reassign(o1, 1, patternB);
+    assert.equal(movedRows.length, 1);
+    const moved = movedRows[0];
+    assert.equal(moved.id, o1);
+    assert.equal(moved.pattern_id, patternB);
+    assert.equal(moved.membership_voided_at, null);
+    assert.equal(moved.wrong_step, 'Occurrence one');
+    assert.equal(moved.cause, 'Cause one');
+    assert.ok(moved.confirmed_at);
+    assert.ok(moved.revision > 1);
+    assert.deepEqual(await counts(patternA), [0]);
+    assert.deepEqual(await counts(patternB), [3]);
+    assert.deepEqual(await evidence(patternA), { rows: [], count: 0, total: 0, hasMore: false });
+    assert.equal((await evidence(patternB)).total, 3);
+    const firstHistory = await history(o1);
+    assert.equal(firstHistory.length, 1);
+    assert.deepEqual([firstHistory[0].action, firstHistory[0].previous_pattern_id, firstHistory[0].new_pattern_id], ['reassign', patternA, patternB]);
+    assert.ok(firstHistory[0].created_at);
+    const movedDiagnosis = await diagnosis();
+    const movedOccurrence = movedDiagnosis.occurrences.find(item => item.id === o1);
+    assert.equal(movedOccurrence.pattern_id, patternB);
+    assert.deepEqual(movedOccurrence.membership_history.map(entry => [entry.action, entry.previous_pattern_title, entry.new_pattern_title]),
+      [['reassign', 'Member A', 'Member B']]);
+
+    await assert.rejects(reassign(o1, 1, patternB), { code: 'P0001' });
+    await assert.rejects(reassign(o2, 1, patternB), { code: '22023' });
+    await assert.rejects(reassign(o2, 1, patternC), { code: 'P0002' });
+    await assert.rejects(reassign(o2, 1, bobPattern), { code: 'P0002' });
+    await assert.rejects(reassign(o2, 1, null), { code: '22023' });
+    await assert.rejects(reassign(draft, 1, patternB), { code: '22023' });
+    await assert.rejects(reassign(stopped, 1, patternB), { code: '22023' });
+    await assert.rejects(voidMembership(draft, 1), { code: '22023' });
+    await assert.rejects(voidMembership(stopped, 1), { code: '22023' });
+    await assert.rejects(voidMembership(o1, 1), { code: 'P0001' });
+
+    const voidedRows = await voidMembership(o1, moved.revision);
+    const voided = voidedRows[0];
+    assert.equal(voided.id, o1);
+    assert.equal(voided.pattern_id, patternB);
+    assert.ok(voided.membership_voided_at);
+    assert.equal(voided.voided_at, null);
+    assert.ok(voided.confirmed_at);
+    assert.equal(voided.wrong_step, 'Occurrence one');
+    assert.ok(voided.revision > moved.revision);
+    assert.deepEqual(await counts(patternA), [0]);
+    assert.deepEqual(await counts(patternB), [2]);
+    const remainingEvidence = await evidence(patternB);
+    assert.equal(remainingEvidence.total, 2);
+    assert.deepEqual(remainingEvidence.rows.map(row => row.id).sort(), [o2, o3].sort());
+    const secondHistory = await history(o1);
+    assert.equal(secondHistory.length, 2);
+    assert.deepEqual([secondHistory[1].action, secondHistory[1].previous_pattern_id, secondHistory[1].new_pattern_id], ['void', patternB, null]);
+    const voidedDiagnosis = (await diagnosis()).occurrences.find(item => item.id === o1);
+    assert.ok(voidedDiagnosis.membership_voided_at);
+    assert.equal(voidedDiagnosis.pattern_id, patternB);
+    assert.deepEqual(voidedDiagnosis.membership_history.map(entry => [entry.action, entry.previous_pattern_title, entry.new_pattern_title]),
+      [['reassign', 'Member A', 'Member B'], ['void', 'Member B', null]]);
+
+    const repeatedVoid = (await voidMembership(o1, voided.revision))[0];
+    assert.equal(repeatedVoid.revision, voided.revision);
+    assert.equal((await history(o1)).length, 2);
+
+    const restoredRows = await reassign(o1, voided.revision, patternA);
+    const restored = restoredRows[0];
+    assert.equal(restored.pattern_id, patternA);
+    assert.equal(restored.membership_voided_at, null);
+    assert.deepEqual(await counts(patternA), [1]);
+    assert.deepEqual(await counts(patternB), [2]);
+    const thirdHistory = await history(o1);
+    assert.equal(thirdHistory.length, 3);
+    assert.deepEqual([thirdHistory[2].action, thirdHistory[2].previous_pattern_id, thirdHistory[2].new_pattern_id], ['reassign', patternB, patternA]);
+    await assert.rejects(voidMembership(o1, voided.revision), { code: 'P0001' });
+
+    const createAndReassign = (id, revision, title) =>
+      sql('select * from mb_create_and_reassign_occurrence_pattern($1,$2,$3)', [id, revision, title]);
+    const createdOccurrence = (await createAndReassign(o2, 1, '  Member D  '))[0];
+    const newPatternId = createdOccurrence.pattern_id;
+    assert.equal(createdOccurrence.id, o2);
+    assert.ok(newPatternId && newPatternId !== patternB);
+    assert.equal(createdOccurrence.membership_voided_at, null);
+    assert.equal(createdOccurrence.wrong_step, 'Occurrence two');
+    assert.ok(createdOccurrence.revision > 1);
+    const [newPattern] = await sql('select id, user_id, title, shared_cause, rule, retired_at from mb_patterns where id = $1', [newPatternId]);
+    assert.deepEqual([newPattern.id, newPattern.user_id, newPattern.title, newPattern.shared_cause, newPattern.rule, newPattern.retired_at],
+      [newPatternId, alice, 'Member D', null, null, null]);
+    assert.deepEqual(await counts(patternA), [1]);
+    assert.deepEqual(await counts(patternB), [1]);
+    assert.deepEqual(await counts(newPatternId), [1]);
+    assert.deepEqual((await history(o2)).map(entry => [entry.action, entry.previous_pattern_id, entry.new_pattern_id]),
+      [['reassign', patternB, newPatternId]]);
+    const createdDiagnosis = (await diagnosis()).occurrences.find(item => item.id === o2);
+    assert.deepEqual(createdDiagnosis.membership_history.map(entry => [entry.action, entry.previous_pattern_title, entry.new_pattern_title]),
+      [['reassign', 'Member B', 'Member D']]);
+    await assert.rejects(createAndReassign(o3, 1, 'MEMBER D'), { code: '23505' });
+    assert.deepEqual((await sql('select pattern_id from mb_occurrences where id = $1', [o3]))[0], { pattern_id: patternB });
+    assert.equal((await history(o3)).length, 0);
+    await assert.rejects(createAndReassign(o3, 1, '   '), { code: '22023' });
+    await assert.rejects(createAndReassign(o3, 1, 'x'.repeat(181)), { code: '22023' });
+    await assert.rejects(createAndReassign(draft, 1, 'Member E'), { code: '22023' });
+    await assert.rejects(createAndReassign(o2, 1, 'Member E'), { code: 'P0001' });
+    assert.deepEqual(await sql("select id from mb_patterns where title in ('Member E', 'x')"), []);
+
+    await as(bob);
+    await assert.rejects(reassign(o1, restored.revision, patternB), { code: 'P0002' });
+    await assert.rejects(voidMembership(o1, restored.revision), { code: 'P0002' });
+    await assert.rejects(createAndReassign(o2, createdOccurrence.revision, 'Bob stole Pattern'), { code: 'P0002' });
+    assert.deepEqual(await sql('select id from mb_pattern_membership_history'), []);
+    assert.deepEqual(await sql('select id from mb_patterns where id = $1', [newPatternId]), []);
+    const bobTitles = (await sql('select title from mb_patterns where user_id = $1', [bob])).map(row => row.title);
+    assert.ok(bobTitles.includes('Bob Member') && !bobTitles.includes('Member A') && !bobTitles.includes('Member B'));
+    await as(alice);
+    assert.equal((await history(o1)).length, 3);
+    assert.deepEqual([(await counts(patternA))[0], (await counts(patternB))[0], (await counts(newPatternId))[0]], [1, 1, 1]);
+  });
 });
 
 test('attachment validation applies the image and PDF limits before upload', () => {

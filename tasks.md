@@ -979,7 +979,9 @@ one record remain separate; foreign IDs/citations fail safely.
 
 ### S3.2 --- Patterns, confirmed links and evidence search
 
-**Status: AWAITING USER VERIFICATION**
+**Status: DONE**
+
+Accepted by the user. Revision A (single global Pattern type, links removed) is committed in `cee31cf`. The original S3.2 migrations remain `202612260015_mistake_book_patterns.sql` and `202612260016_mistake_book_pattern_evidence.sql`; apply `202612260017_mistake_book_global_patterns.sql` after them. The original notes below describe the superseded Domain/link design.
 
 **Implementation.** The Patterns tab supports creating, editing, retiring
 and restoring Global and Domain Patterns. Existing Patterns become Global.
@@ -1040,7 +1042,15 @@ reassign it; basic filters return only matching evidence.
 
 ### S3.3 --- Membership correction and Slice 3 acceptance gate
 
-**Status: NOT STARTED**
+**Status: AWAITING USER VERIFICATION**
+
+**Implementation.** Explicit Pattern membership correction is implemented without requiring a reason. `mb_reassign_occurrence_pattern` moves a confirmed, non-voided mistake instance to another active owned Pattern; `mb_void_occurrence_pattern` voids only the Pattern membership while keeping the occurrence, diagnosis, confirmation state and occurrence history intact. Reassignment from a voided membership is also supported. `mb_occurrences.membership_voided_at` marks inactive memberships and `mb_pattern_membership_history` records action, previous Pattern, new Pattern and timestamp. Pattern direct counts, recurrence, Pattern evidence and Knowledge Gap assigned-Pattern display exclude voided memberships; `mb_record_diagnosis` returns `membership_history`.
+
+Record Detail's Mistake instances section now offers **Reassign Pattern** (active non-retired Patterns; current active Pattern excluded), **Void Pattern membership** with confirmation, and Pattern membership history. Voided memberships display as **Primary Pattern: Unassigned (membership voided; previously ...)**. Apply `202612260019_mistake_book_pattern_membership.sql` after `202612260018_mistake_book_knowledge_gaps.sql`, then `202612260020_mistake_book_reassign_new_pattern.sql` after `202612260019`. Reassign Pattern also offers **Create new Pattern**, which atomically creates a Pattern from the entered title and assigns it to the occurrence via `mb_create_and_reassign_occurrence_pattern`.
+
+**Local verification.** `node --test tests/mistake-files.test.mjs` passed 26 tests, including reassignment, membership void, idempotent void, history, excluded counts/evidence, validation, owner isolation and preserved occurrence data. `tests/browser/mistake-patterns.mjs` passed 2 tests; structured diagnosis and Knowledge Gaps browser regressions passed. Web lint, build and `git diff --check` passed. Hosted migration and manual acceptance are pending.
+
+**User verification.** Open a finished record with a confirmed mistake instance. Use **Reassign Pattern** to move it to another active Pattern, confirming the Pattern counts and recurrence update. Use **Void Pattern membership**, confirm the dialog, and check that the occurrence, diagnosis and Correct/Void actions remain while Pattern counts and evidence exclude it. Expand **Pattern membership history** to inspect recorded changes. Reassign a voided membership to restore an active Pattern.
 
 **Implementation.**
 

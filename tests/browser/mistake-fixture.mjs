@@ -218,6 +218,15 @@ function execute(tx, { pathname, searchParams: params }, body) {
         body.p_record_id, body.p_record_revision, body.p_occurrence_id, body.p_occurrence_revision, body.p_request_id,
         body.p_action, JSON.stringify(body.p_fields), JSON.stringify(body.p_sources), body.p_pattern_id, body.p_pattern_title, body.p_reason,
       ]);
+    case '/rest/v1/rpc/mb_reassign_occurrence_pattern':
+      return tx.query('select * from mb_reassign_occurrence_pattern($1,$2,$3)',
+        [body.p_occurrence_id, body.p_expected_revision, body.p_pattern_id]);
+    case '/rest/v1/rpc/mb_create_and_reassign_occurrence_pattern':
+      return tx.query('select * from mb_create_and_reassign_occurrence_pattern($1,$2,$3)',
+        [body.p_occurrence_id, body.p_expected_revision, body.p_title]);
+    case '/rest/v1/rpc/mb_void_occurrence_pattern':
+      return tx.query('select * from mb_void_occurrence_pattern($1,$2)',
+        [body.p_occurrence_id, body.p_expected_revision]);
     case '/rest/v1/rpc/mb_finish_record':
       return tx.query('select * from mb_finish_record($1,$2)', [body.p_id, body.p_revision]);
     case '/rest/v1/rpc/mb_library_catalog':

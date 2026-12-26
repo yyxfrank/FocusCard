@@ -270,6 +270,42 @@ export function createMistakeRecordsApi(client, userId) {
       return data;
     },
 
+    async reassignOccurrencePattern(occurrenceId, revision, patternId, signal) {
+      const query = client.rpc('mb_reassign_occurrence_pattern', {
+        p_occurrence_id: occurrenceId, p_expected_revision: revision, p_pattern_id: patternId,
+      }).abortSignal(withTimeout(signal)).single();
+      const { data } = await run(query, signal);
+      if (data?.id !== occurrenceId || data.user_id !== userId || !Number.isInteger(data.revision)
+        || data.pattern_id !== patternId || data.membership_voided_at != null) {
+        throw new Error('Invalid Pattern membership response');
+      }
+      return data;
+    },
+
+    async createAndReassignOccurrencePattern(occurrenceId, revision, title, signal) {
+      const query = client.rpc('mb_create_and_reassign_occurrence_pattern', {
+        p_occurrence_id: occurrenceId, p_expected_revision: revision, p_title: title,
+      }).abortSignal(withTimeout(signal)).single();
+      const { data } = await run(query, signal);
+      if (data?.id !== occurrenceId || data.user_id !== userId || !Number.isInteger(data.revision)
+        || !data.pattern_id || data.membership_voided_at != null) {
+        throw new Error('Invalid Pattern membership response');
+      }
+      return data;
+    },
+
+    async voidOccurrencePattern(occurrenceId, revision, signal) {
+      const query = client.rpc('mb_void_occurrence_pattern', {
+        p_occurrence_id: occurrenceId, p_expected_revision: revision,
+      }).abortSignal(withTimeout(signal)).single();
+      const { data } = await run(query, signal);
+      if (data?.id !== occurrenceId || data.user_id !== userId || !Number.isInteger(data.revision)
+        || data.membership_voided_at == null) {
+        throw new Error('Invalid Pattern membership response');
+      }
+      return data;
+    },
+
     finishRecord(record, signal) {
       return readRecord(client.rpc('mb_finish_record', { p_id: record.id, p_revision: record.revision }), record.id, signal);
     },
