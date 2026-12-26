@@ -41,7 +41,7 @@ function Feedback({ value }) {
   </p>;
 }
 
-export default function RecordDetail({ api, id, userId, navigation, captureWarning, listTitle, onBack, openLibrary }) {
+export default function RecordDetail({ api, id, userId, navigation, captureWarning, listTitle, onBack, openLibrary, openPattern }) {
   const [record, setRecord] = useState(null);
   const [content, setContent] = useState(null);
   const [classification, setClassification] = useState({});
@@ -275,6 +275,7 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
 
             <Occurrences key={`occurrences/${taxonomyVersion}`} api={api} userId={userId} record={record} className={panel}
               disabled={busy || conflict} save={saveOccurrence} finish={finishDiagnosis} onDirtyChange={setOccurrenceDirty}
+              openPattern={pattern => { if (!dirty || window.confirm(discardMessage)) openPattern(pattern); }}
               feedback={feedback?.section === 'diagnosis' ? feedback : null} />
           </div>
         </div>}

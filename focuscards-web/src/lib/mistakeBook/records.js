@@ -6,6 +6,16 @@ export function imageCaptureTitle(record) {
   return record.image_capture_number == null ? 'Image capture' : `Image capture (${record.image_capture_number})`;
 }
 
+export function localBoundary(date, nextDay = false) {
+  if (!date) return null;
+  const [year, month, day] = date.split('-').map(Number);
+  return new Date(year, month - 1, day + Number(nextDay)).toISOString();
+}
+
+export function splitTags(value) {
+  return value.split(/\r?\n/).map(tag => tag.trim().toLowerCase()).filter(Boolean);
+}
+
 function withTimeout(signal) {
   return AbortSignal.any ? AbortSignal.any([signal, AbortSignal.timeout(30_000)]) : signal;
 }
@@ -183,6 +193,47 @@ export function createMistakeRecordsApi(client, userId) {
         data.occurrences.some(item => item.user_id !== userId || item.record_id !== id)) {
         throw new Error('Invalid diagnosis response');
       }
+      return data;
+    },
+
+    async patternCatalog(signal) {
+      const { data } = await run(client.rpc('mb_pattern_catalog').abortSignal(withTimeout(signal)), signal);
+      if (!['patterns', 'links', 'subjects', 'topics', 'courses'].every(key => Array.isArray(data?.[key]))) {
+        throw new Error('Invalid Pattern catalog');
+      }
+      return data;
+    },
+
+    async savePattern(id, revision, draft, signal) {
+      const query = client.rpc('mb_save_pattern', {
+        p_id: id, p_expected_revision: revision ?? null, p_title: draft.title, p_scope: draft.scope,
+        p_subject_id: draft.subject_id || null, p_subject_name: draft.subject_name || null,
+        p_topic_id: draft.topic_id || null, p_shared_cause: draft.shared_cause || null,
+        p_rule: draft.rule || null, p_retired: Boolean(draft.retired_at),
+      }).abortSignal(withTimeout(signal)).single();
+      const { data } = await run(query, signal);
+      if (data?.id !== id || data.user_id !== userId || !Number.isInteger(data.revision)) {
+        throw new Error('Invalid saved Pattern');
+      }
+      return data;
+    },
+
+    async setPatternLink(global, domain, linked, explanation, signal) {
+      const query = client.rpc('mb_set_pattern_link', {
+        p_global: global, p_domain: domain, p_linked: linked, p_explanation: explanation || null,
+      }).abortSignal(withTimeout(signal));
+      const { data } = await run(query, signal);
+      if (data !== linked) throw new Error('Unconfirmed Pattern link change');
+    },
+
+    async searchPatternEvidence(pattern, group, filters, cursor, signal) {
+      const query = client.rpc('mb_search_pattern_evidence', {
+        p_pattern: pattern, p_group: group, p_filters: filters,
+        p_before: cursor?.observed_at ?? null, p_before_id: cursor?.id ?? null,
+      }).abortSignal(withTimeout(signal));
+      const { data } = await run(query, signal);
+      if (!Array.isArray(data?.rows) || !Number.isSafeInteger(data.count) || typeof data.hasMore !== 'boolean'
+        || data.rows.some(row => row.user_id !== userId)) throw new Error('Invalid Pattern evidence');
       return data;
     },
 

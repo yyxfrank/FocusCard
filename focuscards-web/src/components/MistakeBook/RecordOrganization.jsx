@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { localBoundary, splitTags } from '../../lib/mistakeBook/records.js';
 import ClassificationHelp from './ClassificationHelp.jsx';
 import FilterPicker from './FilterPicker.jsx';
 import { errorCategories, recordTypes } from './classificationOptions.js';
@@ -6,12 +7,6 @@ import { errorCategories, recordTypes } from './classificationOptions.js';
 const input = 'block w-full mt-1 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-2 py-1.5';
 const primary = 'rounded-md bg-blue-600 px-3 py-2 text-white disabled:opacity-50';
 const box = 'mb-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 text-sm';
-
-function localBoundary(date, nextDay = false) {
-  if (!date) return null;
-  const [year, month, day] = date.split('-').map(Number);
-  return new Date(year, month - 1, day + Number(nextDay)).toISOString();
-}
 
 export function RecordSearch({ filters, onApply, disabled }) {
   const [resetKey, setResetKey] = useState(0);
@@ -87,8 +82,4 @@ export function RecordSearch({ filters, onApply, disabled }) {
       {error && <p role="alert" className="mt-2">{error}</p>}
     </fieldset>
   </form>;
-}
-
-function splitTags(value) {
-  return value.split(/\r?\n/).map(tag => tag.trim().toLowerCase()).filter(Boolean);
 }

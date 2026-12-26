@@ -43,7 +43,7 @@ function DiagnosisFields({ item, fields }) {
   </dl>;
 }
 
-function DiagnosisText({ item, showWrongStep = true }) {
+export function DiagnosisText({ item, showWrongStep = true }) {
   return <>
     <DiagnosisFields item={item} fields={showWrongStep ? diagnosisFields : diagnosisFields.slice(1)} />
     {ruleFields.some(([key]) => item[key]) && <RuleSection>
@@ -208,8 +208,10 @@ function OccurrenceEditor({ editor, recordRevision, patterns, catalog, courseId,
             if (event.target.value === 'new' && !title) setTitle(draft.wrong_step.trim().slice(0, 180));
           }}>
             <option value="">Choose a Pattern to confirm</option>
-            <option value="new">Create a Provisional Pattern</option>
-            {patterns.map(existing => <option key={existing.id} value={existing.id}>{existing.title}</option>)}
+            <option value="new">Create a Global Provisional Pattern</option>
+            {patterns.filter(existing => !existing.retired_at).map(existing => <option key={existing.id} value={existing.id}>
+              {existing.title} · {existing.scope === 'domain' ? existing.subject : 'Global'}
+            </option>)}
           </select></div>
           {pattern === 'new' && <label className="block">Pattern title<input className={control} maxLength={180}
             value={title} onChange={event => setTitle(event.target.value)} /></label>}
@@ -232,7 +234,7 @@ function OccurrenceEditor({ editor, recordRevision, patterns, catalog, courseId,
   </form>;
 }
 
-export default function Occurrences({ api, userId, record, disabled, save, finish, feedback, onDirtyChange, className }) {
+export default function Occurrences({ api, userId, record, disabled, save, finish, feedback, onDirtyChange, openPattern, className }) {
   const library = useMemo(() => createMistakeLibraryApi(supabase, userId), [userId]);
   const files = useMemo(() => createMistakeFilesApi(supabase, userId), [userId]);
   const [data, setData] = useState(null);
@@ -295,7 +297,8 @@ export default function Occurrences({ api, userId, record, disabled, save, finis
           <span className="wrap-anywhere">{item.wrong_step || 'Incomplete occurrence'}</span>
           <span>{item.voided_at ? 'Voided' : item.confirmed_at ? 'Confirmed' : 'Draft'}</span>
         </p>
-        {item.pattern_id && <p>Primary Pattern: {patterns.get(item.pattern_id)}</p>}
+        {item.pattern_id && <p>Primary Pattern: <button type="button" className="underline disabled:opacity-50"
+          disabled={disabled} onClick={() => openPattern(item.pattern_id)}>{patterns.get(item.pattern_id)}</button></p>}
         <DiagnosisText item={item} showWrongStep={false} />
         <CitationList sources={item.sources} documents={documents} files={files} />
         <DiagnosisHistory entries={item.history} documents={documents} files={files} />

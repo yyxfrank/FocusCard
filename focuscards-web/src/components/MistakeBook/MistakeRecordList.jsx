@@ -39,7 +39,7 @@ const RecordList = memo(function RecordList({ rows, openRecord, busy, selecting,
   );
 });
 
-export default function MistakeRecordList({ title, view, api, filters, onSearch, rows, count, hasMore, loading, error, refresh, retry, loadMore, openRecord, busy, onBatchBusy }) {
+export default function MistakeRecordList({ title, view, api, filters, onSearch, rows, count, hasMore, loading, error, refresh, retry, loadMore, openRecord, openEvidence, busy, onBatchBusy }) {
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState(() => new Map());
   const [outcomes, setOutcomes] = useState([]);
@@ -126,6 +126,8 @@ export default function MistakeRecordList({ title, view, api, filters, onSearch,
         </button>
       </div>
       {searchable && <RecordSearch filters={filters} onApply={search} disabled={locked} />}
+      {view === 'all' && <button type="button" className="mb-3 text-sm underline disabled:opacity-50"
+        disabled={locked} onClick={openEvidence}>Search confirmed evidence</button>}
       {rows.length > 0 && <div className="mb-3 flex items-center gap-3 text-sm">
         <button type="button" className="underline disabled:opacity-50" disabled={locked}
           aria-pressed={selecting} onClick={() => { setSelecting(!selecting); setSelected(new Map()); setChanges({}); }}>

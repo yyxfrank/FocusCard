@@ -897,7 +897,10 @@ behaviour.
 
 ### S3.1 --- Structured diagnosis and confirmed occurrences
 
-**Status: AWAITING USER VERIFICATION**
+**Status: DONE**
+
+The user confirmed S3.1 acceptance. The implementation is committed in
+`e287bb0` and `1998ab3`.
 
 **Implementation.** Record Detail saves multiple incomplete occurrence
 drafts, supports Course Library citations with page, question and note
@@ -928,8 +931,8 @@ Apply these migrations in order.
 3. `202612260013_mistake_book_occurrence_categories.sql`
 4. `202612260014_mistake_book_optional_rules.sql`
 
-Pattern relationship, recurrence display, and primary membership
-reassignment remain scheduled under S3.2 and S3.3.
+S3.2 covers Pattern relationships and recurrence display. S3.3 covers
+primary membership reassignment.
 
 **Local verification.** `node --test tests/mistake-database.test.mjs tests/mistake-files.test.mjs`
 passed 43 tests. Web lint, build and `git diff --check` passed. Vite
@@ -949,16 +952,6 @@ $env:FOCUSCARDS_TEST_SCREENSHOTS = '0'
 $env:FOCUSCARD_ATTACHMENT_SCREENSHOTS = '0'
 node --test --test-concurrency=1 --test-name-pattern '^(structured diagnosis|organize and recover|batch selection|Archive date|record attachments upload|folder explorer)' tests/browser/mistake-detail.mjs tests/browser/mistake-course-library.mjs
 ```
-
-**User verification.** After applying the migrations, open a saved
-mistake, classify its type, and save two distinct occurrence drafts.
-Check the Error category and rule help, then confirm one draft with a new
-Pattern and a PDF locator, leaving Rule blank. Confirm or discard the
-other occurrence before finishing. Reopen the confirmed occurrence with
-Correct diagnosis, add a Rule, and check its history. Check the Error
-categories filter in All Records and Archive. Hosted Supabase and the
-target migrations still await manual verification. The user's commit is
-pending.
 
 **Goal:** Turn a captured record into one or more distinct, reviewable
 Error Occurrences.
@@ -986,7 +979,36 @@ one record remain separate; foreign IDs/citations fail safely.
 
 ### S3.2 --- Patterns, confirmed links and evidence search
 
-**Status: NOT STARTED**
+**Status: AWAITING USER VERIFICATION**
+
+**Implementation.** The Patterns tab supports creating, editing, retiring
+and restoring Global and Domain Patterns. Existing Patterns become Global.
+Domain Patterns use the owner's Subject and optional Topic independently
+of Course. A Global Pattern can confirm or remove links to Domain
+Patterns. Retiring a Pattern keeps its evidence and existing links
+available and blocks new assignments.
+
+Open a Pattern or choose **Search confirmed evidence** from All Records.
+Search by Pattern and evidence group, then combine occurrence date,
+subject, course, topic, category, kind, tags and text. The result summary
+groups matching occurrences under each original record, including
+archived records. Direct and linked totals are separate and stay visible
+while filters are applied. Recurrence uses only live direct confirmations.
+The search follows one link and pages distinct occurrence IDs.
+
+Apply `202612260015_mistake_book_patterns.sql`, then
+`202612260016_mistake_book_pattern_evidence.sql`.
+
+**Local verification.** `npm test` passed 113 tests. The database test
+exercised tied-date pagination, multiple occurrences from one record,
+separate counts, one-hop links, retirement and account isolation.
+The Edge Patterns test passed at 414 pixels. Web lint, build and
+`git diff --check` passed. Hosted migrations and user acceptance are pending.
+
+**User verification.** In Mistake Book → Patterns, create a Global and a
+Domain Pattern, confirm a link, and compare Direct and Linked evidence.
+Expand a matched record to inspect its diagnosis, then remove the link
+and check that the evidence remains in the Domain Pattern.
 
 **Goal:** Make recurring and cross-disciplinary errors visible without
 merging independent knowledge.
@@ -1018,15 +1040,40 @@ reassign it; basic filters return only matching evidence.
 
 **Status: NOT STARTED**
 
-Implement explicit reassignment/void with audit reason and recompute
-affected direct counts, recurrence and target eligibility. Preserve
-history/progress as specified. Relationship edits affect evidence
-visibility only. Do not resolve the open
-historical-discovery-after-mastery policy without Slice 4 confirmation.
+**Implementation.**
 
-Manually verify correction/void and the resulting Pattern counts.
-Run only affected logic tests, plus lint/build. User verifies and
-commits before Slice 4.
+Implement explicit Pattern membership reassignment and void operations.
+
+- Allow the user to reassign a confirmed Occurrence from its current primary Pattern to another existing Pattern.
+- Allow the user to void an incorrect Pattern membership without deleting the Occurrence itself.
+- Do not require a reason or additional explanation for either operation. Use a simple confirmation step where appropriate.
+- Preserve a minimal membership change history, recording the operation type, previous Pattern, new Pattern (if applicable), and timestamp.
+- Preserve the Occurrence's identity, diagnosis and existing learning history.
+- Recompute affected direct counts, recurrence and target eligibility after membership changes. Ensure displayed statistics reflect the current valid memberships.
+- Ensure voided memberships are excluded from active Pattern counts and recurrence calculations.
+- Relationship edits affect evidence visibility only. They must not implicitly change Occurrence membership or learning progress.
+- Do not resolve the open historical-discovery-after-mastery policy without Slice 4 confirmation.
+
+**Verification.**
+
+- Manually verify reassignment from one Pattern to another.
+- Manually verify membership void and confirm that the Occurrence itself remains intact.
+- Check that membership history correctly records each operation.
+- Verify affected Pattern direct counts and recurrence after reassignment and void.
+- Verify that existing learning history and progress are preserved.
+- Run only affected logic tests, plus lint, build and `git diff --check`.
+
+**Acceptance criteria.**
+
+- Membership can be reassigned or voided without mandatory reason input.
+- Each active confirmed Occurrence has exactly one primary Pattern.
+- Voided memberships do not contribute to active Pattern statistics.
+- Historical membership changes remain traceable.
+- Pattern counts, recurrence and target eligibility remain consistent after changes.
+- Existing Occurrence data and learning progress are not unintentionally lost.
+- No unrelated Slice 4 policy or functionality is introduced.
+
+**User acceptance.** The user manually verifies the correction/void workflows and resulting Pattern statistics, then commits the changes before proceeding to Slice 4.
 
 ------------------------------------------------------------------------
 

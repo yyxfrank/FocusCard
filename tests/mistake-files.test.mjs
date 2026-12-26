@@ -945,6 +945,113 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     assert.deepEqual(await sql(`select workflow, captured_text from mb_records where id = $1`, [record]),
       [{ workflow: 'complete', captured_text: 'Preserved capture' }]);
   });
+
+  await t.test('counts direct and linked Pattern evidence separately and pages distinct owned occurrences', async () => {
+    const [global, anotherGlobal, domain, otherDomain, foreign, directRecord, linkedRecord, unrelatedRecord, freshRecord] =
+      Array.from({ length: 9 }, () => randomUUID());
+    await db.exec('reset role');
+    for (const migration of ['202612260015_mistake_book_patterns', '202612260016_mistake_book_pattern_evidence']) {
+      await db.exec(await readFile(new URL(`${migration}.sql`, migrations), 'utf8'));
+    }
+    const save = async (id, title, options = {}) => (await sql(`select * from mb_save_pattern($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [id, options.revision ?? null, title, options.scope ?? 'global', options.subject ?? null, options.subjectName ?? null,
+        options.topic ?? null, options.cause ?? null, options.rule ?? null, options.retired ?? false]))[0];
+    const catalog = async () => (await sql('select mb_pattern_catalog() as result'))[0].result;
+    const counts = async id => (await catalog()).patterns.filter(p => p.id === id).map(p => [p.direct_count, p.linked_count]);
+    const evidence = async (pattern, group = 'all', filters = {}, cursor = null) =>
+      (await sql('select mb_search_pattern_evidence($1,$2,$3,$4,$5) as result',
+        [pattern, group, JSON.stringify(filters), cursor?.observed_at ?? null, cursor?.id ?? null]))[0].result;
+    const link = (from, to, linked = true) => sql('select mb_set_pattern_link($1,$2,$3,$4)', [from, to, linked, 'Common reasoning error']);
+
+    await as(bob);
+    const foreignPattern = await save(foreign, 'Foreign domain', { scope: 'domain', subjectName: 'Private subject' });
+    await as(alice);
+    assert.deepEqual((await catalog()).patterns.filter(p => p.title === 'Optional Rule test').map(p => p.scope), ['global']);
+    await save(global, 'Restrict the input');
+    await save(anotherGlobal, 'A separate global pattern');
+    await assert.rejects(save(domain, 'Restrict the input', { scope: 'domain' }), { code: '22023' });
+    await assert.rejects(save(domain, 'Restrict the input', { scope: 'domain', subject: foreignPattern.subject_id }), { code: 'P0002' });
+    const domainPattern = await save(domain, 'Restrict the input', { scope: 'domain', subjectName: 'Linear Systems' });
+    const other = await save(otherDomain, 'Unrelated domain', { scope: 'domain', subjectName: ' linear systems ' });
+    assert.equal(other.subject_id, domainPattern.subject_id);
+    await assert.rejects(link(global, foreign), { code: 'P0002' });
+    await assert.rejects(link(domain, anotherGlobal), { code: 'P0002' });
+    await assert.rejects(sql('insert into mb_pattern_links values ($1,$2,$3)', [alice, global, domain]), { code: '42501' });
+    await link(global, domain);
+    await link(global, domain);
+    await link(anotherGlobal, domain);
+    await link(anotherGlobal, otherDomain);
+    assert.equal((await catalog()).links.length, 3);
+    await assert.rejects(save(domain, 'Restrict the input', { revision: domainPattern.revision }), { code: '22023' });
+
+    await db.exec('reset role');
+    const [year, course, topic] = [randomUUID(), randomUUID(), randomUUID()];
+    await sql("insert into mb_years (id,user_id,name) values ($1,$2,'Pattern test year')", [year, alice]);
+    await sql("insert into mb_courses (id,user_id,year_id,name) values ($1,$2,$3,'Modeling')", [course, alice, year]);
+    await sql("insert into mb_topics (id,user_id,subject_id,name) values ($1,$2,$3,'Domain constraints')",
+      [topic, alice, domainPattern.subject_id]);
+    await sql(`insert into mb_records (id,user_id,captured_text,published_at,kind,archived_at,course_id,academic_year_id,tags)
+      values ($1,$5,'Direct capture',now(),'concept',null,null,null,'{}'),
+        ($2,$5,'Shared original record',now(),'problem',now(),$6,$7,array['algebra']),
+        ($3,$5,'Unrelated capture',now(),'problem',null,null,null,'{}'),
+        ($4,$5,'Fresh capture',now(),'problem',null,null,null,'{}')`, [directRecord, linkedRecord, unrelatedRecord, freshRecord, alice, course, year]);
+    await sql(`insert into mb_occurrences
+      (id,user_id,record_id,observed_at,wrong_step,evidence,category,cause,correction,pattern_id,confirmed_at,voided_at)
+      select gen_random_uuid(),$1::uuid,$2::uuid,'2026-12-01T10:00:00Z'::timestamptz,'Skip the constraint','Evidence from one record',
+        case when n = 1 then 'condition_omission' else 'execution_error' end,'Cause','Correction',$3::uuid,
+        now(),case when n = 53 then now() end
+      from generate_series(1,53) n
+      union all
+      select gen_random_uuid(),$1,$4::uuid,'2026-12-01T10:00:00Z','Global error','Evidence','reasoning_error',
+        'Cause','Correction',$5::uuid,now(),null
+      union all
+      select gen_random_uuid(),$1,$6::uuid,'2026-12-01T10:00:00Z','Hidden error','Evidence','reasoning_error',
+        'Cause','Correction',$7::uuid,now(),null`, [alice, linkedRecord, domain, directRecord, global, unrelatedRecord, otherDomain]);
+    await sql(`insert into mb_occurrences (id,user_id,record_id,observed_at,wrong_step,category)
+      values (gen_random_uuid(),$1,$2,now(),'Draft error','retrieval_failure')`, [alice, linkedRecord]);
+
+    await as(alice);
+    const edited = await save(domain, 'Check bounds', { revision: domainPattern.revision, scope: 'domain',
+      subject: domainPattern.subject_id, topic, rule: 'Check each boundary' });
+    assert.deepEqual(await counts(global), [[1, 52]]);
+    assert.deepEqual(await counts(domain), [[52, 0]]);
+    assert.deepEqual(await counts(anotherGlobal), [[0, 53]]);
+    const combined = await evidence(global);
+    const next = await evidence(global, 'all', {}, combined.rows.at(-1));
+    assert.deepEqual([combined.count, combined.rows.length, combined.hasMore, next.count, next.rows.length, next.hasMore],
+      [53, 50, true, 53, 3, false]);
+    assert.equal(new Set([...combined.rows, ...next.rows].map(row => row.id)).size, 53);
+    assert.deepEqual([...new Set([...combined.rows, ...next.rows].map(row => row.record_id))].sort(),
+      [directRecord, linkedRecord].sort());
+    const filtered = await evidence(global, 'linked', {
+      subject: domainPattern.subject_id, course, topic, category: 'condition_omission',
+      kind: 'problem', tags: ['algebra'], text: 'Evidence FROM one record',
+      from: '2026-12-01T10:00:00Z', until: '2026-12-02T00:00:00Z',
+    });
+    assert.equal(filtered.count, 1);
+    assert.ok(filtered.rows[0].linked && filtered.rows[0].archived_at);
+    assert.deepEqual([filtered.rows[0].pattern_title, filtered.rows[0].domain, filtered.rows[0].course],
+      ['Check bounds', 'Linear Systems', 'Modeling']);
+    assert.equal((await evidence(global, 'linked', { kind: 'concept' })).count, 0);
+    assert.equal((await evidence(global, 'linked', { category: 'retrieval_failure' })).count, 0);
+    assert.equal((await evidence(global, 'linked', { until: '2026-12-01T10:00:00Z' })).count, 0);
+    assert.equal((await evidence(global, 'direct')).rows[0].pattern_id, global);
+
+    await save(domain, 'Check bounds', { revision: edited.revision, scope: 'domain', subject: domainPattern.subject_id, topic, retired: true });
+    const fields = JSON.stringify({ wrong_step: 'First step', evidence: 'Signs', category: 'reasoning_error', cause: 'Cause', correction: 'Check' });
+    await assert.rejects(sql(`select mb_write_occurrence($1,1,$2,null,$3,'confirm',$4,'[]',$5,null,null)`,
+      [freshRecord, randomUUID(), randomUUID(), fields, domain]), { code: 'P0002' });
+    assert.equal((await evidence(global, 'linked')).count, 52);
+    await link(global, domain, false);
+    assert.deepEqual(await counts(global), [[1, 0]]);
+    assert.equal((await evidence(domain)).count, 52);
+    assert.equal((await evidence(anotherGlobal, 'linked')).count, 53);
+
+    await as(bob);
+    assert.deepEqual(await counts(global), []);
+    assert.equal((await evidence(global)).count, 0);
+    assert.equal((await catalog()).links.length, 0);
+  });
 });
 
 test('attachment validation applies the image and PDF limits before upload', () => {
