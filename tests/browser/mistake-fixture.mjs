@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PGlite } from '@electric-sql/pglite';
+import { createDownloadHandler } from '../../supabase/functions/mistake-file-download/handler.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const web = new URL('../../focuscards-web/', import.meta.url);
@@ -53,6 +54,9 @@ export async function startApp(t, { enabled = true } = {}) {
   for (const name of (await readdir(migrations)).filter(file => file.endsWith('.sql')).sort()) {
     await db.exec(await readFile(new URL(name, migrations), 'utf8'));
   }
+  await db.exec(`insert into storage.buckets(id, file_size_limit, allowed_mime_types)
+    values ('mistake-book', 31457280, array['image/png','image/jpeg','image/webp','application/pdf']);
+    insert into mb_private.file_settings(quota_bytes, max_pending) values (125829120, 4)`);
 
   server = await createServer({
     root: fileURLToPath(web), envDir: false, server: { host: '127.0.0.1', port: 0 },
@@ -67,6 +71,12 @@ export async function startApp(t, { enabled = true } = {}) {
   const origin = new URL(server.resolvedUrls.local[0]).origin;
 
   const accounts = new Map();
+  const objects = new Map();
+  const withinAccount = (id, operation, work) => db.transaction(async tx => {
+    await tx.exec('set local role authenticated');
+    await tx.query("select set_config('request.jwt.claim.sub', $1, true), set_config('storage.test_operation', $2, true)", [id, operation]);
+    return work(tx);
+  });
   async function addAccount(name) {
     const id = crypto.randomUUID();
     await db.query('insert into auth.users values ($1, $2)', [id, { username: name }]);
@@ -80,7 +90,7 @@ export async function startApp(t, { enabled = true } = {}) {
     return session;
   }
 
-  async function openPage(path = '/', session = null, options = {}) {
+  async function openPage(path = '/', session = null, { expectedUnavailable = [], ...options } = {}) {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, locale: 'en-US',
       ...options,
       storageState: session && { cookies: [], origins: [{ origin, localStorage: [
@@ -92,6 +102,8 @@ export async function startApp(t, { enabled = true } = {}) {
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => {
       if (message.text().includes('status of 400') && expectedConflicts.delete(message.location().url)) return;
+      if (message.text().includes('status of 503') && expectedUnavailable.some(path =>
+        message.location().url.startsWith(project + path))) return;
       if (message.type() === 'error') errors.push(message.text() + ' ' + message.location().url);
     });
     t.after(() => assert.deepEqual(errors, []));
@@ -111,6 +123,44 @@ export async function startApp(t, { enabled = true } = {}) {
       const current = [...accounts.values()].find(account => account.access_token === token);
       assert.ok(current, 'Expected an authenticated fixture session');
       if (url.pathname === '/auth/v1/user') return route.fulfill({ json: current.user });
+      if (url.pathname.startsWith('/functions/v1/mistake-file-download/')) {
+        const handler = createDownloadHandler({ url: project, publicKey: 'fixture', secretKey: 'sb_secret_fixture' },
+          async (target, options) => {
+            const path = new URL(target).pathname;
+            if (path === '/auth/v1/user') return Response.json({ id: current.user.id, role: 'authenticated' });
+            if (path === '/rest/v1/rpc/mb_resolve_file_download') {
+              const { p_id } = JSON.parse(options.body);
+              const { rows } = await withinAccount(current.user.id, '', tx =>
+                tx.query('select * from mb_resolve_file_download($1)', [p_id]));
+              return Response.json(rows);
+            }
+            const bytes = objects.get(path.split('/mistake-book/')[1]);
+            return bytes ? new Response(bytes) : new Response(null, { status: 404 });
+          });
+        const result = await handler(new Request(url, { method: request.method(), headers: request.headers() }));
+        return route.fulfill({ status: result.status, headers: Object.fromEntries(result.headers),
+          body: Buffer.from(await result.arrayBuffer()) });
+      }
+      if (url.pathname.startsWith('/storage/v1/object/mistake-book') && request.method() === 'POST') {
+        const key = url.pathname.split('/mistake-book/')[1];
+        const form = await new Response(request.postDataBuffer(), {
+          headers: { 'Content-Type': request.headers()['content-type'] },
+        }).formData();
+        const file = form.get('');
+        assert.equal(request.headers()['x-upsert'], 'false');
+        await withinAccount(current.user.id, 'object.upload', tx => tx.query(
+          "insert into storage.objects(bucket_id,name,owner_id,metadata) values ('mistake-book',$1,$2,$3)",
+          [key, current.user.id, { size: file.size, mimetype: file.type }]));
+        objects.set(key, Buffer.from(await file.arrayBuffer()));
+        return route.fulfill({ json: { Key: 'mistake-book/' + key } });
+      }
+      if (url.pathname === '/storage/v1/object/mistake-book' && request.method() === 'DELETE') {
+        const { prefixes } = request.postDataJSON();
+        const result = await withinAccount(current.user.id, 'object.delete_many', tx => tx.query(
+          "delete from storage.objects where bucket_id = 'mistake-book' and name = any($1) returning name", [prefixes]));
+        for (const { name } of result.rows) objects.delete(name);
+        return route.fulfill({ json: result.rows });
+      }
       const result = await db.transaction(async tx => {
         await tx.exec('set local role authenticated');
         await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [current.user.id]);
@@ -147,6 +197,19 @@ export async function startApp(t, { enabled = true } = {}) {
 // persistence, workflow, idempotency and ownership checks under authenticated.
 function execute(tx, { pathname, searchParams: params }, body) {
   switch (pathname) {
+    case '/rest/v1/mb_files':
+      if (params.has('id')) return tx.query('select * from mb_files where id = $1', [params.get('id').slice(3)]);
+      return tx.query("select * from mb_files where record_id = $1 and state <> 'deleted' order by created_at, id",
+        [params.get('record_id').slice(3)]);
+    case '/rest/v1/rpc/mb_reserve_record_attachment':
+      return tx.query('select * from mb_reserve_record_attachment($1,$2,$3,$4,$5)',
+        [body.p_id, body.p_record_id, body.p_original_filename, body.p_media_type, body.p_expected_bytes]);
+    case '/rest/v1/rpc/mb_finalize_file':
+      return tx.query('select * from mb_finalize_file($1)', [body.p_id]);
+    case '/rest/v1/rpc/mb_begin_file_delete':
+      return tx.query('select * from mb_begin_file_delete($1)', [body.p_id]);
+    case '/rest/v1/rpc/mb_finish_file_delete':
+      return tx.query('select * from mb_finish_file_delete($1)', [body.p_id]);
     case '/rest/v1/decks':
       if (!params.has('id')) return tx.query('select * from decks');
       return body

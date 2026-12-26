@@ -16,7 +16,7 @@ export default function MistakeBook({ userId, navigation }) {
   const title = view === 'inbox' ? 'Inbox' : view === 'archive' ? 'Archive' : 'All Records';
   const captureWarning = capture.hasText && 'Discard your unsaved mistake and leave Mistake Book?';
 
-  if (id) return <RecordDetail api={api} id={id} navigation={navigation}
+  if (id) return <RecordDetail api={api} id={id} userId={userId} navigation={navigation}
     captureWarning={captureWarning} listTitle={title}
     onBack={() => { setReturned(true); setId(null); }} />;
 

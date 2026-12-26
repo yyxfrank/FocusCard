@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import WorkspaceLayout from '../WorkspaceLayout.jsx';
 import RecordClassification from './RecordClassification.jsx';
+import Attachments from './Attachments.jsx';
 
 const contentFields = [
   ['question_source', 'Question source', 'e.g. Structure EP1 · Q3'],
@@ -37,7 +38,7 @@ function Feedback({ value }) {
   </p>;
 }
 
-export default function RecordDetail({ api, id, navigation, captureWarning, listTitle, onBack }) {
+export default function RecordDetail({ api, id, userId, navigation, captureWarning, listTitle, onBack }) {
   const [record, setRecord] = useState(null);
   const [content, setContent] = useState(null);
   const [classification, setClassification] = useState({});
@@ -188,6 +189,7 @@ export default function RecordDetail({ api, id, navigation, captureWarning, list
                 createLabel={(name, subjectId) => perform('label', signal => api.createLabel(name, subjectId, signal))} />
               <Feedback value={feedback?.section === 'classification' ? feedback : null} />
             </section>
+            <Attachments key={`${userId}/${record.id}`} userId={userId} recordId={record.id} />
           </div>
 
           <div className="space-y-4 text-sm">

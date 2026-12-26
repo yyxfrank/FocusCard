@@ -1,6 +1,51 @@
 const bucketName = 'mistake-book';
+export const attachmentTypes = {
+  'image/png': ['PNG', 10],
+  'image/jpeg': ['JPEG', 10],
+  'image/webp': ['WebP', 10],
+  'application/pdf': ['PDF', 30],
+};
 
-export function createMistakeFilesApi(client, userId) {
+export function validateAttachment(file) {
+  const type = Object.hasOwn(attachmentTypes, file.type) && attachmentTypes[file.type];
+  if (!type) return 'Choose a PNG, JPEG, WebP, or PDF file.';
+  if (!file.size || file.size > type[1] * 1024 * 1024) return `${type[0]} files must be between 1 byte and ${type[1]} MiB.`;
+  if (!file.name.trim() || [...file.name].length > 255 || /[\p{Cc}/\\]/u.test(file.name)) {
+    return 'Choose a file with a valid name of up to 255 characters.';
+  }
+  return null;
+}
+const fileId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const downloadErrors = {
+  401: 'Your session has expired. Sign in again to access this file.',
+  403: 'You do not have access to this file.',
+  404: 'This file is unavailable or has been deleted.',
+  416: 'The requested part of this file is unavailable.',
+};
+
+function downloadError(status) {
+  return Object.assign(new Error(downloadErrors[status] ?? 'Unable to read this file. Try again.'), { status });
+}
+
+function validPartialResponse(response, blob, range) {
+  const received = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get('content-range') ?? '');
+  const requested = /^bytes=(\d*)-(\d*)$/i.exec(range);
+  if (!received || !requested) return false;
+  const [start, end, size] = received.slice(1).map(Number);
+  if (![start, end, size].every(Number.isSafeInteger) || end < start || end >= size ||
+    blob.size !== end - start + 1) {
+    return false;
+  }
+  const [, first, last] = requested;
+  const wantedStart = first ? Number(first) : Math.max(0, size - Number(last));
+  const wantedEnd = first && last ? Math.min(Number(last), size - 1) : size - 1;
+  return start === wantedStart && end === wantedEnd;
+}
+
+export function createMistakeFilesApi(client, userId, {
+  projectUrl = import.meta.env && import.meta.env.VITE_SUPABASE_URL,
+  publishableKey = import.meta.env && import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+} = {}) {
   async function authorization(signal) {
     signal.throwIfAborted();
     const { data: { session }, error } = await client.auth.getSession();
@@ -41,23 +86,88 @@ export function createMistakeFilesApi(client, userId) {
     return result;
   }
 
+  async function downloadSession(signal, refresh = false) {
+    signal?.throwIfAborted();
+    const { data, error } = await (refresh ? client.auth.refreshSession() : client.auth.getSession());
+    signal?.throwIfAborted();
+    if (error || !data?.session?.access_token || data.session.user?.id !== userId) throw downloadError(401);
+    return data.session.access_token;
+  }
+
+  async function read(id, method, { signal, range } = {}) {
+    if (typeof id !== 'string' || !fileId.test(id)) throw new TypeError('Invalid file ID');
+    if (!projectUrl || !publishableKey) throw new Error('File download is not configured');
+    const endpoint = new URL(`/functions/v1/mistake-file-download/${id}`, projectUrl);
+    const request = token => fetch(endpoint, {
+      method, signal, cache: 'no-store', credentials: 'omit', redirect: 'error',
+      headers: { apikey: publishableKey, Authorization: `Bearer ${token}`,
+        ...(range == null ? {} : { Range: range }) },
+    });
+
+    let response = await request(await downloadSession(signal));
+    if (response.status === 401) {
+      await response.body?.cancel();
+      await downloadSession(signal);
+      response = await request(await downloadSession(signal, true));
+    }
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw downloadError(response.status);
+    }
+    const expected = range == null ? 200 : 206;
+    if (response.status !== expected) {
+      await response.body?.cancel();
+      throw downloadError(502);
+    }
+    const blob = method === 'GET' ? await response.blob() : null;
+    if (expected === 206 && !validPartialResponse(response, blob, range)) throw downloadError(502);
+    await downloadSession(signal);
+    return { blob, status: response.status, headers: response.headers };
+  }
+
   return {
-    async upload({ id, purpose, blob }, signal) {
-      const file = await command('mb_reserve_file', id, signal, {
-        p_purpose: purpose, p_media_type: blob.type, p_expected_bytes: blob.size,
-      });
+    download(id, options) {
+      return read(id, 'GET', options);
+    },
+
+    head(id, { signal } = {}) {
+      return read(id, 'HEAD', { signal });
+    },
+
+    async upload({ id, purpose, blob, recordId, onPhase }, signal) {
+      const params = { p_media_type: blob.type, p_expected_bytes: blob.size };
+      if (recordId) {
+        const validation = validateAttachment(blob);
+        if (validation) throw new Error(validation);
+        params.p_record_id = recordId;
+        params.p_original_filename = blob.name;
+      } else {
+        params.p_purpose = purpose;
+      }
+      onPhase?.('Reserving');
+      const file = await command(recordId ? 'mb_reserve_record_attachment' : 'mb_reserve_file', id, signal, params);
       if (file.state !== 'pending') return file;
+      onPhase?.('Checking upload');
       const existing = await finalize(id, signal);
       if (existing.state === 'ready') return existing;
       if (Date.parse(existing.expires_at) <= Date.now()) throw new Error('File reservation expired');
 
       const storage = await bucket(signal);
+      onPhase?.('Uploading');
       const { error } = await storage.upload(file.object_key, blob, {
         upsert: false, contentType: file.media_type, cacheControl: '0',
       });
+      onPhase?.('Finalizing');
       const result = await finalize(id, signal);
       if (result.state === 'ready') return result;
       throw error ?? new Error('Upload is awaiting verification');
+    },
+
+    async listAttachments(recordId, signal) {
+      return run(client.from('mb_files')
+        .select('id,record_id,original_filename,media_type,expected_bytes,created_at,state')
+        .eq('user_id', userId).eq('record_id', recordId).neq('state', 'deleted')
+        .order('created_at').order('id'), signal);
     },
 
     async listRecovery(signal) {

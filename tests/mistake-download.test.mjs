@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
 import { createDownloadHandler } from '../supabase/functions/mistake-file-download/handler.mjs';
+import { createMistakeFilesApi } from '../focuscards-web/src/lib/mistakeBook/files.js';
 import { png } from './local-storage/file-fixtures.mjs';
 
 const owner = randomUUID();
@@ -137,4 +138,83 @@ test('hosted Storage cache hits retry once with a fresh URL and require an uncac
   state.upstream = () => new Response(png, { headers: { 'cf-cache-status': 'HIT' } });
   assert.equal((await state.read()).status, 502);
   assert.equal(state.reads.length, 4);
+});
+
+test('the file client uses only the proxy and preserves metadata, bytes and cancellation', async t => {
+  const state = fixture();
+  const session = { user: { id: owner }, access_token: 'user' };
+  const api = createMistakeFilesApi({ auth: {
+    getSession: async () => ({ data: { session } }),
+  } }, owner, { projectUrl: url, publishableKey: config.publicKey });
+  const signal = new AbortController().signal;
+  const fetch = t.mock.method(globalThis, 'fetch', (endpoint, options) => {
+    assert.equal(endpoint.href, route);
+    assert.equal(options.headers.apikey, config.publicKey);
+    assert.equal(options.signal, signal);
+    assert.equal(options.cache, 'no-store');
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.redirect, 'error');
+    return state.read(options.headers, options.method);
+  });
+  const head = await api.head(id, { signal });
+  assert.equal(head.status, 200);
+  assert.equal(head.blob, null);
+  const full = await api.download(id, { signal });
+  for (const result of [head, full]) {
+    assert.equal(result.headers.get('content-type'), 'image/png');
+    assert.equal(result.headers.get('content-disposition'), 'attachment; filename="original.png"');
+    assert.equal(result.headers.get('cache-control'), 'private, no-store');
+  }
+  assert.deepEqual(Buffer.from(await full.blob.arrayBuffer()), png);
+  const part = await api.download(id, { signal, range: 'bytes=0-7' });
+  assert.equal(part.status, 206);
+  assert.equal(part.headers.get('content-range'), `bytes 0-7/${png.length}`);
+  assert.deepEqual(Buffer.from(await part.blob.arrayBuffer()), png.subarray(0, 8));
+  await assert.rejects(api.download(id, { signal, range: 'bytes=-0' }), { status: 416 });
+  state.upstream = () => new Response(png.subarray(1, 9), {
+    status: 206, headers: { 'content-range': `bytes 1-8/${png.length}` },
+  });
+  await assert.rejects(api.download(id, { signal, range: 'bytes=0-7' }), { status: 502 });
+  state.upstream = undefined;
+  state.rows = [];
+  await assert.rejects(api.download(id, { signal }), { status: 404 });
+  await assert.rejects(api.download('another-user/object.png', { signal }), /Invalid file ID/);
+  const cancelled = AbortSignal.abort();
+  await assert.rejects(api.download(id, { signal: cancelled }), { name: 'AbortError' });
+  assert.equal(fetch.mock.callCount(), 6);
+});
+
+test('the file client handles expired credentials and account changes without a Storage fallback', async t => {
+  let session = null;
+  let refreshed = 0;
+  const auth = {
+    getSession: async () => ({ data: { session } }),
+    refreshSession: async () => {
+      refreshed++;
+      session = { ...session, access_token: 'renewed' };
+      return { data: { session } };
+    },
+  };
+  const api = createMistakeFilesApi({ auth }, owner, { projectUrl: url, publishableKey: config.publicKey });
+  let rejectRenewed = false;
+  let changeAccount = false;
+  const fetch = t.mock.method(globalThis, 'fetch', (endpoint, options) => {
+    assert.equal(endpoint.href, route);
+    if (options.headers.Authorization === 'Bearer expired' || rejectRenewed) return new Response(null, { status: 401 });
+    assert.equal(options.headers.Authorization, 'Bearer renewed');
+    if (changeAccount) session = { user: { id: randomUUID() }, access_token: 'foreign' };
+    return new Response(png, { headers: { 'content-type': 'image/png' } });
+  });
+  await assert.rejects(api.download(id), { status: 401 });
+  session = { user: { id: owner }, access_token: 'expired' };
+  assert.deepEqual(Buffer.from(await (await api.download(id)).blob.arrayBuffer()), png);
+  assert.equal(refreshed, 1);
+  rejectRenewed = true;
+  await assert.rejects(api.download(id), { status: 401 });
+  assert.equal(refreshed, 2);
+  rejectRenewed = false;
+  changeAccount = true;
+  await assert.rejects(api.download(id), { status: 401 });
+  await assert.rejects(api.download(id), { status: 401 });
+  assert.equal(fetch.mock.callCount(), 5);
 });

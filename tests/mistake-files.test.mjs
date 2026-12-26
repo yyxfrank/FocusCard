@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { PGlite } from '@electric-sql/pglite';
-import { createMistakeFilesApi } from '../focuscards-web/src/lib/mistakeBook/files.js';
+import { createMistakeFilesApi, validateAttachment } from '../focuscards-web/src/lib/mistakeBook/files.js';
 
 const alice = randomUUID();
 const bob = randomUUID();
@@ -47,7 +47,8 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
   const migrations = new URL('../supabase/migrations/', import.meta.url);
   for (const name of ['202612230001_mistake_book_foundation', '202612230002_mistake_book_record_commands',
     '202612250001_mistake_book_private_files', '202612250002_mistake_book_file_write_lock',
-    '202612250003_mistake_book_file_read_operations', '202612250004_mistake_book_file_download_proxy']) {
+    '202612250003_mistake_book_file_read_operations', '202612250004_mistake_book_file_download_proxy',
+    '202612260001_mistake_book_record_attachments']) {
     await db.exec(await readFile(new URL(name + '.sql', migrations), 'utf8'));
   }
   // Model a project with legacy policies that permit operations in other buckets.
@@ -229,6 +230,41 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     await db.exec('reset role');
     await assert.rejects(put(pending.object_key), { code: '42501' });
   });
+  await t.test('record attachments bind the owner, record and original name on the first reservation', async () => {
+    const record = randomUUID();
+    const other = randomUUID();
+    const id = randomUUID();
+    const attach = (recordId, name, fileId = id) => sql(
+      "select * from mb_reserve_record_attachment($1,$2,$3,'application/pdf',20)", [fileId, recordId, name]);
+    await db.exec('reset role; update mb_private.file_settings set quota_bytes = quota_bytes * 2');
+    await as(bob);
+    await sql('select * from mb_create_record($1,$2)', [other, 'Foreign record']);
+    await as(alice);
+    await sql('select * from mb_create_record($1,$2)', [record, 'Owner record']);
+    await assert.rejects(attach(other, 'diagram.pdf'), { code: 'P0002' });
+    await assert.rejects(attach(record, '../diagram.pdf'), { code: '22023' });
+    const [file] = await attach(record, '原稿.pdf');
+    assert.equal(file.record_id, record);
+    assert.equal(file.original_filename, '原稿.pdf');
+    assert.equal(file.purpose, 'library_document');
+    assert.deepEqual(await attach(record, '原稿.pdf'), [file]);
+    await assert.rejects(attach(record, 'changed.pdf'), { code: '23505' });
+    await as(bob);
+    assert.deepEqual(await sql('select id from mb_files where record_id = $1', [record]), []);
+    await assert.rejects(attach(record, '原稿.pdf'), { code: 'P0002' });
+    await as(null);
+    await assert.rejects(attach(record, '原稿.pdf'), { code: '42501' });
+  });
+});
+
+test('attachment validation applies the image and PDF limits before upload', () => {
+  for (const type of ['image/png', 'image/jpeg', 'image/webp', 'application/pdf']) {
+    const bytes = (type === 'application/pdf' ? 30 : 10) * 1024 * 1024;
+    assert.equal(validateAttachment({ name: 'fixture', type, size: bytes }), null);
+    assert.ok(validateAttachment({ name: 'fixture', type, size: bytes + 1 }));
+  }
+  assert.ok(validateAttachment({ name: 'bad.svg', type: 'image/svg+xml', size: 10 }));
+  assert.ok(validateAttachment({ name: 'zero.png', type: 'image/png', size: 0 }));
 });
 
 test('web file client reconciles lost upload and deletion replies with the initiating session', async () => {

@@ -462,12 +462,34 @@ before approval.
 
 # Slice 2 --- Private files and Course Library
 
+## Lightweight execution and verification policy (S2.1 onward)
+
+This policy overrides the generic test requirements in Section 2 and
+the Global Definition of Done for S2.1--S6.3:
+
+- Keep one task per run and retain manual acceptance/commit.
+- Test only changed, important logic and security/data boundaries.
+  Run lint/build when application code changes.
+- Do not routinely rerun the full suite, full Playwright suite, or
+  repeated cross-user/concurrency/browser matrices.
+- For ordinary UI changes, manually smoke-test the main path. Use
+  Playwright only when it materially improves verification; do not add
+  browser tests for routine controls.
+- Keep focused checks for owner isolation, signed-out/private-file
+  access, import validation, idempotency and atomic writes where relevant.
+  Do not repeat checks whose underlying code has not changed.
+- Prefer local checks; use staging only when hosted Supabase/Storage
+  behaviour must be verified.
+- No zero-downtime or uninterrupted-session requirement. Deploy when
+  the app is not in use; back up before destructive/data-transforming
+  migrations.
+
 **Outcome:** Users can attach images safely, recover interrupted
 uploads, manage a Course Library, view/download PDFs and link reusable
 sources to records.
 
-**Slice exit criteria:** A1 image path, A2 evidence, A7 source handling
-and A8 real Storage/security tests.
+**Slice exit criteria:** the image/evidence/source workflows work, with
+basic owner-isolation and private Storage checks.
 
 ### S2.1 --- Private Storage foundation and file lifecycle
 
@@ -520,11 +542,15 @@ passed 91 tests, Web lint and build passed, and Edge passed all
 27 Slice 1 regressions. The build reported its existing chunk
 size warning.
 
-**Staging gate.** The follow-up has not been deployed. The staging
-settings row is still empty and upload activation needs separate
-approval. The authenticated upload, quota, TUS rejection and
-deletion-race matrix in `tests/hosted/mistake-files.mjs` requires
-that deployment and activation.
+**Remaining staging action.** The follow-up migration is not yet
+deployed and the staging settings row is empty, so uploads remain
+disabled. Before enabling uploads, deploy the migration, configure the
+bucket limits and run one focused hosted smoke check: authenticated
+upload/download/delete, signed-out denial and denial of another user's
+file. Check one over-quota reservation if the configured limit can be
+reached safely. Existing local tests already cover quota and
+write/delete race behaviour; do not rerun the full hosted matrix unless
+the relevant implementation changes.
 
 **Goal:** Establish a verified, owner-isolated file foundation before
 enabling image capture.
@@ -546,10 +572,13 @@ enabling image capture.
 -   No overwrite, public URL, arbitrary listing, cross-user access or
     service-role key in the client.
 
-**Accept:** two-user and signed-out tests pass; concurrent reservations
-cannot exceed quota; forged metadata cannot make a file ready; lost
-acknowledgements recover; quota is released only after verified object
-absence; existing Flashcards schema/RPCs remain untouched.
+**Accept:** the basic upload lifecycle works; signed-out and
+cross-user access are denied; a quota-limit case is rejected; forged
+metadata cannot make a file ready; a failed or retried upload does not
+create duplicate files; deletion releases quota only after object
+absence is verified; existing Flashcards schema/RPCs remain untouched.
+The already-passed local race tests are sufficient unless the lifecycle
+implementation changes.
 
 ### S2.2 --- Image capture and evidence management
 
@@ -574,10 +603,12 @@ capture.
 -   Protect the last ready image of an image-only published record. Keep
     original bytes immutable; no OCR.
 
-**Accept:** A1 image cases pass; empty capture is rejected; interrupted
-uploads do not lose successful siblings/text; repeated saves do not
-duplicate; owner-only preview/download works; account switching clears
-private previews.
+**Accept:** text-only, image-only and mixed capture work; multiple
+images stay in one record by default; failed uploads can be retried
+without losing successful images or text; image-only records are not
+published before an image is ready; authenticated preview/download is
+owner-only; switching accounts clears private previews.
+
 
 ### S2.3 --- Course Library and source linking
 
@@ -601,23 +632,22 @@ attachments.
 -   Preserve referenced documents and reject deletion of nonempty
     hierarchy nodes.
 
-**Accept:** documents can be reused without duplicate bytes; rename/move
-preserves identity; locators remain valid; cross-course selection is
-explicit; PDF content cannot execute in the app origin; unlinking does
-not delete the source.
+**Accept:** one uploaded PDF can be linked to multiple records without
+duplicating its bytes; rename/move preserves identity; page/question
+locators remain attached; cross-course selection is explicit; PDF
+content is isolated from the app origin; unlinking does not delete the
+source.
+
 
 ### S2.4 --- Slice 2 integration and Storage acceptance gate
 
 **Status: NOT STARTED**
 
-Complete A1 image, A2 evidence, A7 source and A8 object tests. Test
-quota races, interrupted uploads, missing objects, expiry, cleanup,
-multiple attachments and concurrent last-image removal with two real
-staging users and signed-out access. Run tests, lint/build
-and Playwright for image capture, evidence viewer and Course Library.
+Manually verify image capture, preview/download and PDF source linking.
+Run only tests for changed file/security logic, plus lint/build.
 
-**Exit:** no unresolved Critical/High security or data-integrity
-findings; user verifies and commits before Slice 3.
+**Exit:** the main workflow works with no known Critical/High security
+or data-integrity issue; user verifies and commits before Slice 3.
 
 ------------------------------------------------------------------------
 
@@ -654,9 +684,10 @@ Error Occurrences.
     confirmation.
 -   Corrections/voids require reasons and history.
 
-**Accept:** drafts do not count; confirmed occurrences have exactly one
-primary Pattern; reanalysis does not duplicate; separate errors in one
-record remain separate; foreign IDs/citations fail safely.
+**Accept:** drafts do not count; each confirmed occurrence has exactly
+one primary Pattern; reanalysis does not duplicate; separate errors in
+one record remain separate; foreign IDs/citations fail safely.
+
 
 ### S3.2 --- Patterns, confirmed links and evidence search
 
@@ -682,11 +713,11 @@ merging independent knowledge.
     date/subject/course/topic/category/kind/tag/text search; one record
     summary may expand to multiple occurrences.
 
-**Accept:** the design example shows 1 direct and 3 linked while the
-Global Pattern remains Provisional; same occurrence is never
-double-counted; linked evidence does not cause recurrence; removing a
-link hides linked evidence but does not delete or reassign it; filters
-do not cross-match unrelated errors.
+**Accept:** direct and linked counts remain separate; the same
+occurrence is never double-counted; linked evidence does not create
+recurrence; removing a link hides linked evidence but does not delete or
+reassign it; basic filters return only matching evidence.
+
 
 ### S3.3 --- Membership correction and Slice 3 acceptance gate
 
@@ -698,11 +729,9 @@ history/progress as specified. Relationship edits affect evidence
 visibility only. Do not resolve the open
 historical-discovery-after-mastery policy without Slice 4 confirmation.
 
-Complete A2--A4 and cross-disciplinary tests: same-record multiple
-occurrences, same-question new attempts, drafts/voids, direct/linked
-counts, deduplication, filters, pagination, no recursion, correction and
-removal. Run tests, lint/build and Playwright. User verifies
-and commits before Slice 4.
+Manually verify correction/void and the resulting Pattern counts.
+Run only affected logic tests, plus lint/build. User verifies and
+commits before Slice 4.
 
 ------------------------------------------------------------------------
 
@@ -751,10 +780,11 @@ scheduled progression.
     unrelated mistakes without penalizing the current target.
 -   If no eligible task exists, offer question selection or rule recall.
 
-**Accept:** due queue has one entry per eligible target; per-target
-outcomes are independent; early practice cannot count as delayed
-retention; unverified generated tasks cannot progress; linked evidence
-never creates/suppresses/advances a Global target.
+**Accept:** the due queue shows eligible targets; outcomes are stored
+per target; early practice cannot count as delayed retention;
+unverified generated tasks cannot progress; linked evidence never
+changes a Global target's progress.
+
 
 ### S4.2 --- Atomic attempts, history and reassessment
 
@@ -777,22 +807,20 @@ under concurrency.
     Preserve prior history and never let Domain recurrence or
     relationship edits change linked Global progress.
 
-**Accept:** lost acknowledgement retry produces one result; stale tabs
-cannot overwrite; late transaction failure leaves no partial writes;
-reassessment is auditable and isolated to the correct target.
+**Accept:** retrying the same request produces one result; stale
+revisions are rejected; a failed transaction leaves no partial writes;
+reassessment is recorded against the correct target.
+
 
 ### S4.3 --- Slice 4 review acceptance gate
 
 **Status: NOT STARTED**
 
-Complete A5--A6 and review-isolation tests: early/exact/late retention,
-mixed queue, per-target outcomes, generated-task verification, retries,
-stale revisions, concurrency, UTC/DST boundaries and no cross-Pattern
-leakage. Run tests, lint/build and Playwright for
-explanation → application → retention.
+Manually complete one review cycle through delayed retention. Run
+tests for changed scheduling/submission logic, plus lint/build.
 
-**Exit:** no premature progression or cross-Pattern leakage; user
-verifies a complete manual review cycle and commits before Slice 5.
+**Exit:** no known premature progression or cross-Pattern leakage; user
+verifies and commits before Slice 5.
 
 ------------------------------------------------------------------------
 
@@ -829,9 +857,11 @@ context.
 -   Enforce package size budgets with visible split guidance; never
     silently truncate or omit selected files.
 
-**Accept:** package validates and can be inspected independently; file
-bytes match originals; scope exactly matches user selection; only
-eligible confirmed links are included.
+**Accept:** one export package validates and can be inspected; selected
+file bytes match the originals; unselected records/files are excluded;
+only eligible confirmed links are included; credentials and signed URLs
+are absent.
+
 
 ### S5.2 --- Strict import validation and comparison UI
 
@@ -856,10 +886,11 @@ eligible confirmed links are included.
     assignments, shared rules and generated tasks. Block stale
     dependencies. Cancelling preview writes nothing.
 
-**Accept:** malformed or malicious data cannot write or close an
-exchange; existing accepted values are not silently overwritten; foreign
-references are indistinguishable from unknown ones; Pattern links cannot
-be changed by import.
+**Accept:** invalid input cannot write or close an exchange; accepted
+values are not silently overwritten; foreign references are treated as
+unknown; Pattern links cannot be changed by import; preview/cancel makes
+no database changes.
+
 
 ### S5.3 --- Atomic application, receipts and Slice 5 acceptance gate
 
@@ -874,90 +905,77 @@ imported review results, mastery overrides and card writes. One final
 confirmation closes an export; lost acknowledgement reloads the original
 receipt; another analysis requires a fresh export.
 
-Complete A3 replay, A7 exchange and A8 malicious/mismatched tests,
-including selected files, links, citations, stale revisions, rejected
-proposals, task references, cancellation, duplicate import and lost
-acknowledgement. Run tests, lint/build and Playwright for
-export → inspect → import → compare → approve → receipt.
+Manually complete one export/import round trip. Run tests for
+server-side validation and atomic application, plus lint/build.
 
-**Exit:** no import path can alter Pattern links, review outcomes,
-original evidence or Flashcards; user verifies one full round trip and
-commits before Slice 6.
+**Exit:** import cannot alter Pattern links, review outcomes, original
+evidence or Flashcards; user verifies and commits before Slice 6.
 
 ------------------------------------------------------------------------
 
-# Slice 6 --- Integration, staging acceptance and release
+# Slice 6 --- Final integration and deployment
 
-**Outcome:** The complete manual Mistake Book loop works in staging,
-existing Web/Mobile Flashcards remain compatible, and rollout can be
-disabled safely.
+**Outcome:** The complete personal Mistake Book workflow works in the
+intended environment, existing Flashcards remain usable, and the feature
+can be disabled if a serious defect appears.
 
-**Slice exit criteria:** All A1--A8 pass in staging, old-client
-regression passes and rollback is rehearsed.
+**Slice exit criteria:** Main workflows and essential security/data
+checks pass; existing Flashcards pass a basic smoke test; important data
+has a backup.
 
-### S6.1 --- Upgrade, recovery and real Supabase security audit
-
-**Status: NOT STARTED**
-
--   Replay migrations in order in a disposable environment and rehearse
-    upgrade from a populated snapshot.
--   Compare existing card counts, ownership, schedules, check-ins and
-    profiles before/after. Verify database restore and separate object
-    recovery.
--   Test two users, signed-out client and labelled admin. Exercise
-    direct REST/RPC, foreign IDs, object keys, link endpoints, cursors
-    and forged imports.
--   Test upload/download/list/replace/sign/delete/cleanup permissions,
-    quota races, concurrent finalization and last-image removal.
--   Check Auth, PostgREST, Storage, grants, policies and privileged
-    function configuration. Confirm no service-role key is in client
-    bundles.
--   Never use destructive production/shared DB operations.
-
-**Accept:** existing data unchanged; no cross-user content/count/file
-access; direct unauthorized calls fail; quota and file lifecycle
-invariants hold; recovery steps are rehearsed.
-
-### S6.2 --- Full staging acceptance, compatibility and quality
+### S6.1 --- Database upgrade and essential Supabase security checks
 
 **Status: NOT STARTED**
 
--   Execute all A1--A8 with realistic
-    text/image/multi-error/library/Pattern/review/exchange data,
-    including malicious imports, stale revisions, replay, account
-    switching and interrupted uploads.
--   Verify direct/linked counts and independent mastery/history. The
-    workflow must work with AI/API disabled.
--   Test existing Web and installed Mobile Flashcards: card CRUD, deck
-    limits, login/profile, code/math, review, Realtime, streaks,
-    check-ins and shared quota/time boundaries.
--   Verify workspace switching preserves drafts and return paths.
--   Test keyboard/focus/labels/status announcements/contrast,
-    light/dark, narrow viewports, \>1,000 records, pagination, multiple
-    attachments and configured large PDFs.
--   Measure query/ZIP memory; check Blob URL cleanup and stale request
-    cancellation.
--   Run automated checks and Playwright. Record existing
-    warnings separately from regressions.
+-   Apply migrations in order to the intended environment. Take a
+    database backup before destructive or data-transforming migrations.
+-   Confirm existing Flashcards data remains accessible after migration.
+-   Verify the key Supabase boundaries: private bucket, owner-scoped
+    file access, signed-out denial and no service-role key in the client.
+-   Exercise one upload/download/delete path and one rejected
+    cross-user or unauthenticated request.
+-   Check the relevant RLS policies and RPC permissions for the tables
+    and functions changed by this project.
+-   Never run destructive commands against production/shared data
+    without explicit approval.
 
-**Accept:** all A1--A8 pass; no blocking accessibility or compatibility
-issue; realistic workloads fail safely and remain recoverable.
+**Accept:** migrations apply successfully; existing Flashcards data is
+intact; private files are not publicly or cross-user accessible; the
+main file lifecycle works; a backup/recovery path exists for important
+user data. No full endpoint-by-endpoint security matrix is required.
 
-### S6.3 --- Feature-flagged rollout and rollback
+### S6.2 --- Personal acceptance and compatibility smoke test
 
 **Status: NOT STARTED**
 
-Keep the workspace default-off until staging acceptance passes. Enable a
-small cohort only after approval. Monitor safe
-status/duration/count/error codes without content or credentials.
-Document pending-upload/delete/receipt reconciliation and incident
-response. Rehearse disabling the feature flag and revoking affected
-entry points/policies. Prefer forward repair after user data exists;
-never discard learning history with destructive down migrations.
+-   Manually walk through the workflows that will actually be used:
+    capture/edit/search, image attachment, Course Library, diagnosis,
+    review and one AI export/import round trip.
+-   Confirm the main Mistake Book flow works with AI/API disabled.
+-   Smoke-test existing Flashcards login, card creation and review to
+    catch obvious regressions; do not rerun the full Web/Mobile suite.
+-   Check the main screens at desktop and a narrow viewport.
+-   Run the focused tests for changed logic, plus lint/build. Fix
+    regressions introduced by the new Mistake Book code.
 
-**Exit:** user approves the staging report and release; disabling
-Mistake Book does not delete its data and existing Flashcards remain
-available.
+**Accept:** the main personal workflow works end to end; existing
+Flashcards remain usable; no known Critical/High security or data-loss
+issue remains. Formal accessibility, load, large-dataset, cross-device
+and full compatibility audits are out of scope unless the app is later
+prepared for public release.
+
+### S6.3 --- Enable and simple rollback
+
+**Status: NOT STARTED**
+
+Enable the workspace when the core manual checks pass; a staged cohort
+or monitoring programme is unnecessary for a personal project. Keep a
+simple way to disable the feature if a serious defect appears. Do not
+delete Mistake Book data when disabling it, and do not use destructive
+down migrations after real learning history exists.
+
+**Exit:** the user confirms the main workflow works and existing
+Flashcards remain available.
 
 ------------------------------------------------------------------------
 
@@ -966,18 +984,21 @@ available.
 A task is `DONE` only when:
 
 -   [ ] Its scope is implemented without bundling later tasks.
--   [ ] Relevant automated tests pass.
--   [ ] Relevant lint/build checks pass.
--   [ ] UI tasks have relevant browser test results.
--   [ ] No unresolved Critical/High finding remains.
--   [ ] Design compliance and security impact are reviewed.
+-   [ ] Focused tests for changed critical logic pass, where tests are
+    warranted.
+-   [ ] Lint/build pass when application code changes.
+-   [ ] The main UI path has been manually smoke-tested; Playwright is
+    optional unless it materially improves verification.
+-   [ ] No known Critical/High security or data-integrity issue remains.
+-   [ ] Relevant design and security boundaries have been reviewed.
 -   [ ] The user manually verifies the task.
 -   [ ] The user creates a Git commit.
 -   [ ] The commit hash is recorded in the task note or implementation
     log.
 
-Do not downgrade a failure or missing environment to a pass to advance
-the queue.
+Do not claim an unrun check passed. If an environment-dependent check is
+not practical, record it as unverified rather than building a large
+test setup solely to satisfy the checklist.
 
 ## 5. Suggested commit convention
 
@@ -1005,8 +1026,11 @@ commit exists.
 > `COMMIT CHECK REQUIRED`, inspect Git history and confirm the commit
 > before advancing.
 >
-> Execute exactly one coherent task. Follow the protocol in `tasks.md`
-> and use normal automated tests. Do not bundle later tasks. After
+> Execute exactly one coherent task. Follow the lightweight
+> verification policy for S2.1 onward: run only focused tests relevant
+> to changed logic, lint/build when code changes, and manually smoke-test
+> the main UI path. Do not add broad test matrices or repeat full suites
+> without a concrete reason. Do not bundle later tasks. After
 > implementation and verification, set the task to
-> `AWAITING USER VERIFICATION`, provide the required handoff report and
+> `AWAITING USER VERIFICATION`, provide a concise handoff report and
 > stop.

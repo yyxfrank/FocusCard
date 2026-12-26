@@ -1,8 +1,207 @@
 import assert from 'node:assert/strict';
+import { mkdir, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { png, smallPdfWithPadding } from '../local-storage/file-fixtures.mjs';
 import { startApp } from './mistake-fixture.mjs';
 
 const button = (page, name) => page.getByRole('button', { name, exact: true });
+
+test('record attachments upload, reopen, preview, download and delete through the lifecycle', async t => {
+  const { db, addAccount, openPage } = await startApp(t);
+  const owner = await addAccount('attachment_owner');
+  const origin = 'https://fixture.supabase.invalid';
+  const page = await openPage('/?view=mistake-book', owner, {
+    expectedUnavailable: ['/storage/v1/object/mistake-book', '/rest/v1/rpc/mb_finalize_file'],
+  });
+  await page.getByRole('textbox', { name: 'Quick capture' }).fill('Check the sign convention in the worked example.');
+  await button(page, 'Save to Inbox').click();
+  await page.getByRole('button', { name: /Check the sign convention/ }).click();
+  const section = page.getByRole('region', { name: /Attachments/ });
+  await section.getByText('No attachments yet.').waitFor();
+  const picker = section.getByLabel('Choose attachments');
+  await picker.setInputFiles({ name: 'bad.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg/>') });
+  await section.getByRole('alert').getByText(/Choose a PNG/).waitFor();
+  assert.equal((await db.query('select count(*)::int as n from mb_files')).rows[0].n, 0);
+
+  const raster = async type => Buffer.from(await page.evaluate(type => {
+    const image = document.createElement('canvas');
+    image.width = image.height = 16;
+    const context = image.getContext('2d');
+    context.fillStyle = '#2563eb';
+    context.fillRect(0, 0, 16, 16);
+    return image.toDataURL(type).split(',')[1];
+  }, type), 'base64');
+  const pdf = Buffer.from(await smallPdfWithPadding().arrayBuffer());
+  await page.route(origin + '/storage/v1/object/mistake-book/**', route => route.fulfill({
+    status: 503, json: { message: 'Temporary upload failure' },
+  }), { times: 1 });
+  await picker.setInputFiles([
+    { name: 'Original work.png', mimeType: 'image/png', buffer: png },
+    { name: 'Free-body diagram.jpg', mimeType: 'image/jpeg', buffer: await raster('image/jpeg') },
+    { name: 'Sign convention.webp', mimeType: 'image/webp', buffer: await raster('image/webp') },
+    { name: 'Worked example.pdf', mimeType: 'application/pdf', buffer: pdf },
+  ]);
+  const retry = section.getByRole('button', { name: 'Retry upload', exact: true });
+  await retry.waitFor({ timeout: 20000 });
+  const [pending] = (await db.query("select id from mb_files where state = 'pending'")).rows;
+  let attempts = 0;
+  const finalizePath = origin + '/rest/v1/rpc/mb_finalize_file';
+  const failFinalize = route => ++attempts === 2
+    ? route.fulfill({ status: 503, json: { message: 'Finalization response unavailable' } })
+    : route.fallback();
+  await page.route(finalizePath, failFinalize);
+  await retry.click();
+  await retry.waitFor();
+  await page.unroute(finalizePath, failFinalize);
+  await retry.click();
+  await section.getByRole('heading', { name: 'Attachments (4)' }).waitFor({ timeout: 20000 });
+  const rows = (await db.query("select * from mb_files where state = 'ready'")).rows;
+  assert.equal(rows.length, 4);
+  assert.equal(rows.find(row => row.original_filename === 'Original work.png').id, pending.id);
+  assert.equal(new Set(rows.map(row => row.record_id)).size, 1);
+
+  if (process.env.FOCUSCARD_ATTACHMENT_SCREENSHOTS === '1') {
+    const dir = new URL('../../screenshots/mistake-attachments/', import.meta.url);
+    await mkdir(dir, { recursive: true });
+    for (const [layout, width, height] of [['desktop', 1280, 900], ['mobile', 390, 844]]) {
+      await page.setViewportSize({ width, height });
+      for (const theme of ['Light', 'Dark']) {
+        await page.evaluate(theme => window.dispatchEvent(new StorageEvent('storage', {
+          key: 'focuscards.theme', newValue: theme.toLowerCase(),
+        })), theme);
+        await page.waitForFunction(theme => document.documentElement.dataset.theme === theme.toLowerCase(), theme);
+        await section.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: fileURLToPath(new URL(`${layout}-${theme.toLowerCase()}.png`, dir)), animations: 'disabled' });
+      }
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+  }
+
+  await button(page, 'Preview Original work.png').click();
+  const image = page.getByRole('dialog').getByRole('img', { name: 'Original work.png' });
+  await image.waitFor();
+  const bytes = await image.evaluate(async img => {
+    await img.decode();
+    return [...new Uint8Array(await (await fetch(img.src)).arrayBuffer())];
+  });
+  assert.deepEqual(bytes, [...png]);
+  await page.keyboard.press('Escape');
+  await page.getByRole('dialog').waitFor({ state: 'hidden' });
+
+  await button(page, 'Preview Worked example.pdf').click();
+  const dialog = page.getByRole('dialog');
+  assert.match(await dialog.getByTitle('PDF preview of Worked example.pdf').getAttribute('src'), /^blob:/);
+  const saving = page.waitForEvent('download');
+  await dialog.getByRole('link', { name: 'Download PDF' }).click();
+  const download = await saving;
+  assert.equal(download.suggestedFilename(), 'Worked example.pdf');
+  assert.ok((await readFile(await download.path())).equals(pdf));
+  await button(page, 'Close preview').click();
+
+  await page.route(origin + '/storage/v1/object/mistake-book', route => route.fulfill({
+    status: 503, json: { message: 'Temporary deletion failure' },
+  }), { times: 1 });
+  page.once('dialog', confirmation => confirmation.accept());
+  await button(page, 'Delete Original work.png').click();
+  const retryDelete = button(page, 'Retry deletion of Original work.png');
+  await retryDelete.waitFor();
+  assert.equal(await section.getByRole('heading', { name: 'Attachments (4)' }).count(), 1);
+  assert.deepEqual((await db.query("select state, charged_bytes from mb_files where original_filename = 'Original work.png'")).rows,
+    [{ state: 'deleting', charged_bytes: png.length }]);
+  await retryDelete.click();
+  await section.getByRole('heading', { name: 'Attachments (3)' }).waitFor();
+  assert.deepEqual((await db.query("select state, charged_bytes from mb_files where original_filename = 'Original work.png'")).rows,
+    [{ state: 'deleted', charged_bytes: 0 }]);
+  await button(page, 'Back to Inbox').click();
+  await page.getByRole('button', { name: /Check the sign convention/ }).click();
+  await section.getByRole('heading', { name: 'Attachments (3)' }).waitFor();
+});
+
+test('browser previews an authenticated image and downloads a PDF through the file API', async t => {
+  const { addAccount, openPage } = await startApp(t);
+  const owner = await addAccount('download_owner');
+  const page = await openPage('/?view=mistake-book', owner);
+  const imageId = crypto.randomUUID();
+  const pdfId = crypto.randomUUID();
+  const pdf = Buffer.from(await smallPdfWithPadding().arrayBuffer());
+  const project = 'https://fixture.supabase.invalid';
+  const files = new Map([[imageId, [png, 'image/png', 'original.png']],
+    [pdfId, [pdf, 'application/pdf', 'original.pdf']]]);
+  const requests = [];
+  // The underlying fixture rejects unexpected authenticated routes. Track any
+  // Storage attempt separately to verify the frontend never falls back.
+  await page.route(project + '/storage/**', route => {
+    requests.push(['Storage']);
+    return route.abort();
+  });
+  await page.route(project + '/functions/v1/mistake-file-download/*', route => {
+    const request = route.request();
+    const id = new URL(request.url()).pathname.split('/').at(-1);
+    const [bytes, mediaType, filename] = files.get(id);
+    const range = request.headers().range;
+    const method = request.method();
+    assert.equal(request.headers().authorization, `Bearer ${owner.access_token}`);
+    assert.equal(request.headers().apikey, 'fixture');
+    requests.push([id, method, range ?? null]);
+    return route.fulfill({
+      status: range ? 206 : 200,
+      headers: {
+        'access-control-allow-origin': '*',
+        'access-control-expose-headers': 'Content-Disposition, Content-Range, Accept-Ranges',
+        'cache-control': 'private, no-store',
+        'content-type': mediaType, 'accept-ranges': 'bytes',
+        'content-disposition': `attachment; filename="${filename}"`,
+        'content-length': String(range ? 8 : bytes.length),
+        ...(range ? { 'content-range': `bytes 0-7/${bytes.length}` } : {}),
+      },
+      body: method === 'HEAD' ? '' : range ? bytes.subarray(0, 8) : bytes,
+    });
+  });
+
+  const result = await page.evaluate(async ({ owner, imageId, pdfId }) => {
+    const { supabase } = await import('/src/lib/supabase.js');
+    const { createMistakeFilesApi } = await import('/src/lib/mistakeBook/files.js');
+    const api = createMistakeFilesApi(supabase, owner);
+    const image = await api.download(imageId);
+    const img = new Image();
+    img.src = URL.createObjectURL(image.blob);
+    try {
+      await img.decode();
+    } finally {
+      URL.revokeObjectURL(img.src);
+    }
+
+    const metadata = await api.head(pdfId);
+    const part = await api.download(pdfId, { range: 'bytes=0-7' });
+    const full = await api.download(pdfId);
+    const link = document.createElement('a');
+    link.textContent = 'Save fixture PDF';
+    link.download = full.headers.get('content-disposition').match(/filename="([^"]+)"/)[1];
+    link.href = URL.createObjectURL(full.blob);
+    document.body.append(link);
+    return {
+      imageWidth: img.naturalWidth, type: full.blob.type,
+      length: Number(metadata.headers.get('content-length')),
+      range: part.headers.get('content-range'), status: part.status,
+      bytes: [...new Uint8Array(await part.blob.arrayBuffer())],
+    };
+  }, { owner: owner.user.id, imageId, pdfId });
+
+  assert.deepEqual(result, {
+    imageWidth: 1, type: 'application/pdf', length: pdf.length,
+    range: `bytes 0-7/${pdf.length}`, status: 206, bytes: [...pdf.subarray(0, 8)],
+  });
+  const saving = page.waitForEvent('download');
+  const link = page.getByRole('link', { name: 'Save fixture PDF' });
+  await link.click();
+  const download = await saving;
+  assert.equal(download.suggestedFilename(), 'original.pdf');
+  assert.ok((await readFile(await download.path())).equals(pdf));
+  await link.evaluate(link => { URL.revokeObjectURL(link.href); link.remove(); });
+  assert.deepEqual(requests, [[imageId, 'GET', null], [pdfId, 'HEAD', null],
+    [pdfId, 'GET', 'bytes=0-7'], [pdfId, 'GET', null]]);
+});
 
 test('Mistake Book record detail', async t => {
   const { db, openPage, addAccount, signIn, shot } = await startApp(t);
