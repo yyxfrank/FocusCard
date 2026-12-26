@@ -15,13 +15,21 @@ export default function MistakeBook({ userId, navigation }) {
   const [filters, setFilters] = useState({});
   const [batchBusy, setBatchBusy] = useState(false);
   const [libraryBusy, setLibraryBusy] = useState(false);
+  const [libraryTarget, setLibraryTarget] = useState(null);
   const { api, files, capture, list } = useMistakeBook(userId, view, !id && view !== 'library', filters);
   const title = { inbox: 'Inbox', archive: 'Archive', all: 'All Records', library: 'Course Library' }[view];
   const busy = capture.saving || batchBusy || libraryBusy;
   const captureWarning = capture.hasDraft && 'Discard your unsaved mistake and leave Mistake Book?';
 
+  function openLibrary(target) {
+    setLibraryTarget(target);
+    setView('library');
+    setReturned(true);
+    setId(null);
+  }
+
   if (id) return <RecordDetail api={api} id={id} userId={userId} navigation={navigation}
-    captureWarning={captureWarning} listTitle={title}
+    captureWarning={captureWarning} listTitle={title} openLibrary={openLibrary}
     onBack={() => { setReturned(true); setId(null); }} />;
 
   return (
@@ -34,13 +42,14 @@ export default function MistakeBook({ userId, navigation }) {
           <div className="card-views mt-8 flex-wrap gap-2" role="group" aria-label="Mistake Book lists">
             {[['inbox', 'Inbox'], ['all', 'All Records'], ['archive', 'Archive'], ['library', 'Course Library']].map(([key, name]) => (
               <button type="button" key={key} aria-pressed={view === key} autoFocus={returned && view === key}
-                disabled={busy} onClick={() => setView(key)}
+                disabled={busy} onClick={() => { setLibraryTarget(null); setView(key); }}
                 className="rounded-md py-1.5 border border-gray-200 dark:border-gray-700 aria-pressed:bg-blue-100 dark:aria-pressed:bg-gray-700">
                 {name}
               </button>
             ))}
           </div>
-          {view === 'library' ? <CourseLibrary userId={userId} onBusyChange={setLibraryBusy} openRecord={setId} />
+          {view === 'library' ? <CourseLibrary userId={userId} onBusyChange={setLibraryBusy} openRecord={setId}
+              initialTarget={libraryTarget} onInitialTargetHandled={() => setLibraryTarget(null)} />
             : <MistakeRecordList key={view} {...list} api={api} filters={filters} onSearch={setFilters}
               view={view} title={title} openRecord={setId} busy={capture.saving} onBatchBusy={setBatchBusy} />}
         </div>

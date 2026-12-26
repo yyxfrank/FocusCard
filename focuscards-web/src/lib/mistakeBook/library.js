@@ -83,5 +83,6 @@ export function createMistakeLibraryApi(client, userId) {
     linkableRecords: (documentId, text, signal) => call('mb_linkable_records', {
       p_document: documentId, p_text: text ?? '',
     }, signal),
+    courseRecords: (courseId, signal) => call('mb_course_records', { p_course: courseId }, signal),
   };
 }

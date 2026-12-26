@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useState } from 'react';
 import ClassificationHelp from './ClassificationHelp.jsx';
 import FilterPicker from './FilterPicker.jsx';
 import { initialErrorTypes, recordTypes } from './classificationOptions.js';
@@ -7,26 +7,19 @@ const input = 'block w-full mt-1 rounded-md border border-gray-300 dark:border-g
 const primary = 'rounded-md bg-blue-600 px-3 py-2 text-white disabled:opacity-50';
 const box = 'mb-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 text-sm';
 
-function LabelStatus({ labels, error, retry }) {
-  if (labels) return null;
-  return error
-    ? <p role="alert">Couldn’t load subjects and topics. <button type="button" className="underline" onClick={retry}>Retry labels</button></p>
-    : <p role="status">Loading subjects and topics…</p>;
-}
-
 function localBoundary(date, nextDay = false) {
   if (!date) return null;
   const [year, month, day] = date.split('-').map(Number);
   return new Date(year, month - 1, day + Number(nextDay)).toISOString();
 }
 
-export function RecordSearch({ filters, onApply, taxonomy, disabled }) {
+export function RecordSearch({ filters, onApply, disabled }) {
   const [resetKey, setResetKey] = useState(0);
   const [error, setError] = useState('');
   const [start, setStart] = useState(filters.start ?? '');
   const [end, setEnd] = useState(filters.end ?? '');
   const [expanded, setExpanded] = useState(() => Boolean(filters.start || filters.end
-    || ['subjects', 'topics', 'kinds', 'errorTypes', 'tags'].some(key => filters[key]?.length)));
+    || ['kinds', 'errorTypes', 'tags'].some(key => filters[key]?.length)));
 
   function apply(event) {
     event.preventDefault();
@@ -55,20 +48,7 @@ export function RecordSearch({ filters, onApply, taxonomy, disabled }) {
     setResetKey(key => key + 1);
   }
 
-  const { labels } = taxonomy;
-  const topicOptions = useMemo(() => {
-    if (!labels) return null;
-    const subjectNames = new Map(labels.subjects.map(({ id, name }) => [id, name]));
-    const selectedSubjects = new Set(filters.subjects);
-    return labels.topics.map(topic => ({
-      ...topic,
-      name: subjectNames.get(topic.subject_id) + ' / ' + topic.name,
-      outsideScope: selectedSubjects.size > 0 && !selectedSubjects.has(topic.subject_id),
-    }));
-  }, [labels, filters.subjects]);
-  const hasOutsideTopics = topicOptions?.some(topic => topic.outsideScope && filters.topics?.includes(topic.id));
   const groups = [
-    ['subjects', 'Subjects', labels?.subjects], ['topics', 'Topics', topicOptions],
     ['kinds', 'Types', recordTypes], ['errorTypes', 'Initial error types', initialErrorTypes],
   ];
   const filterCount = groups.filter(([key]) => filters[key]?.length).length
@@ -77,7 +57,7 @@ export function RecordSearch({ filters, onApply, taxonomy, disabled }) {
     <fieldset disabled={disabled} className="min-w-0">
       <div className="flex flex-wrap items-end gap-2">
         <label className="min-w-40 flex-1">Search records
-          <input className={input} name="text" type="search" maxLength={300} defaultValue={filters.text} placeholder="Text, topic, type or tag" />
+          <input className={input} name="text" type="search" maxLength={300} defaultValue={filters.text} placeholder="Text, type or tag" />
         </label>
         <button className={primary}>Search</button>
         <button type="button" className="p-2 underline" onClick={reset}>Clear search</button>
@@ -100,14 +80,9 @@ export function RecordSearch({ filters, onApply, taxonomy, disabled }) {
         <p className="mt-3 text-xs text-gray-600 dark:text-gray-300">Choices within a filter match any selected value. Different filters must all match.</p>
         <div className="mt-2 grid gap-3 sm:grid-cols-2">
           {groups.map(([key, label, options]) => <FilterPicker key={key} label={label} options={options}
-            values={filters[key] ?? []} onChange={values => onApply({ ...filters, [key]: values })}
-            warning={key === 'topics' && hasOutsideTopics ? 'Topics outside the selected subjects stay selected. Remove them or include their subjects to see matching records.' : undefined} />)}
+            values={filters[key] ?? []} onChange={values => onApply({ ...filters, [key]: values })} />)}
           <label>Tags (one per line)<textarea name="tags" rows={2} className={input} defaultValue={filters.tags?.join('\n')} /></label>
         </div>
-        {hasOutsideTopics && <p role="status" className="mt-2 text-xs text-gray-600 dark:text-gray-300">
-          Some selected topics are outside the selected subjects. Open Topics to review them.
-        </p>}
-        <LabelStatus {...taxonomy} />
       </details>
       {error && <p role="alert" className="mt-2">{error}</p>}
     </fieldset>

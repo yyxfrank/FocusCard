@@ -1,6 +1,6 @@
 const pageSize = 50;
 const fields = 'id,user_id,captured_text,captured_at,created_at,workflow,published_at,archived_at,revision,image_capture_number';
-const detailFields = fields + ',question_source,question_md,original_reasoning_md,corrected_solution_md,kind,initial_error_type,subject_id,topic_id,course_id,tags';
+const detailFields = fields + ',question_source,question_md,original_reasoning_md,corrected_solution_md,kind,initial_error_type,subject_id,topic_id,course_id,academic_year_id,tags';
 
 export function imageCaptureTitle(record) {
   return record.image_capture_number == null ? 'Image capture' : `Image capture (${record.image_capture_number})`;
@@ -27,18 +27,6 @@ export function createMistakeRecordsApi(client, userId) {
       throw new Error('Invalid record response');
     }
     return data;
-  }
-
-  async function readLabels(table, columns, signal) {
-    const labels = [];
-    const limit = 500;
-    for (let offset = 0; ; offset += limit) {
-      const query = client.from(table).select(columns).eq('user_id', userId)
-        .order('name').order('id').range(offset, offset + limit - 1).abortSignal(withTimeout(signal));
-      const { data } = await run(query, signal);
-      labels.push(...data);
-      if (data.length < limit) return labels;
-    }
   }
 
   async function runBatch(query, records, signal) {
@@ -118,8 +106,8 @@ export function createMistakeRecordsApi(client, userId) {
       const query = client.rpc('mb_search_records', {
         p_archived: view === 'archive', p_text: filters.text ?? '',
         p_from: filters.from ?? null, p_until: filters.until ?? null,
-        p_subjects: filters.subjects ?? [], p_topics: filters.topics ?? [], p_kinds: filters.kinds ?? [],
-        p_error_types: filters.errorTypes ?? [], p_tags: filters.tags ?? [],
+        p_subjects: [], p_topics: [],
+        p_kinds: filters.kinds ?? [], p_error_types: filters.errorTypes ?? [], p_tags: filters.tags ?? [],
         p_before: cursor?.captured_at ?? null, p_before_id: cursor?.id ?? null,
       }).abortSignal(withTimeout(signal));
       const { data } = await run(query, signal);
@@ -154,6 +142,23 @@ export function createMistakeRecordsApi(client, userId) {
       }), record.id, signal);
     },
 
+    saveAcademicContext(record, draft, signal) {
+      return readRecord(client.rpc('mb_save_record_academic_context', {
+        p_id: record.id, p_expected_revision: record.revision,
+        p_year_id: draft.yearId || null, p_year_name: draft.yearName || null,
+        p_course_id: draft.courseId || null, p_course_name: draft.courseName || null,
+      }), record.id, signal);
+    },
+
+    async academicOptions(signal) {
+      const query = client.rpc('mb_academic_context_options').abortSignal(withTimeout(signal));
+      const { data } = await run(query, signal);
+      if (!Array.isArray(data?.years) || !Array.isArray(data?.courses)) {
+        throw new Error('Invalid academic context options');
+      }
+      return data;
+    },
+
     edit(record, draft, signal) {
       return readRecord(client.rpc('mb_save_record_draft', {
         p_id: record.id, p_expected_revision: record.revision,
@@ -167,16 +172,9 @@ export function createMistakeRecordsApi(client, userId) {
       return readRecord(client.rpc('mb_save_record_classification', {
         p_id: record.id, p_expected_revision: record.revision,
         p_kind: draft.kind || null, p_initial_error_type: draft.initial_error_type || null,
-        p_subject_id: draft.subject_id || null, p_topic_id: draft.topic_id || null, p_tags: draft.tags ?? [],
+        p_subject_id: record.subject_id ?? null, p_topic_id: record.topic_id ?? null,
+        p_tags: draft.tags ?? [],
       }), record.id, signal);
-    },
-
-    async taxonomy(signal) {
-      const [subjects, topics] = await Promise.all([
-        readLabels('mb_subjects', 'id,name', signal),
-        readLabels('mb_topics', 'id,name,subject_id', signal),
-      ]);
-      return { subjects, topics };
     },
 
     async tagOptions(signal) {
@@ -190,15 +188,6 @@ export function createMistakeRecordsApi(client, userId) {
         for (const row of data) for (const tag of row.tags) tags.add(tag);
         if (data.length < limit) return [...tags].sort((a, b) => a.localeCompare(b));
       }
-    },
-
-    async createLabel(name, subjectId, signal) {
-      const table = subjectId ? 'mb_topics' : 'mb_subjects';
-      const fields = subjectId ? 'id,name,subject_id' : 'id,name';
-      const input = subjectId ? { name, subject_id: subjectId } : { name };
-      const { data } = await run(client.from(table).insert(input).select(fields)
-        .abortSignal(withTimeout(signal)).single(), signal);
-      return data;
     },
   };
 }

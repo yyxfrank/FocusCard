@@ -7,11 +7,10 @@ const secondary = 'rounded-md px-3 py-2 border border-gray-300 dark:border-gray-
 const own = (object, key) => Object.hasOwn(object, key);
 const optionValue = value => 'set:' + value;
 const fields = [
-  ['kind', 'Type'], ['initial_error_type', 'Initial error type'], ['subject_id', 'Subject'],
-  ['topic_id', 'Topic'], ['tags', 'Tags'],
+  ['kind', 'Type'], ['initial_error_type', 'Initial error type'], ['tags', 'Tags'],
 ];
 
-function ChangeSelect({ label, value, options, onChange, help, current, canAdd, addDisabled, tagCount, onUndo }) {
+function ChangeSelect({ label, value, options, onChange, help, current, canAdd, tagCount, onUndo }) {
   const id = useId();
   const showCurrent = value === '' && Boolean(current);
   return <div className="min-w-0">
@@ -29,7 +28,7 @@ function ChangeSelect({ label, value, options, onChange, help, current, canAdd, 
         {value.startsWith('set:') && !options.some(option => optionValue(option.id) === value) &&
           <option value={value} disabled>Selected value unavailable</option>}
         {options.map(({ id, name }) => <option key={id} value={optionValue(id)}>{name}</option>)}
-        {canAdd && <option value="add" disabled={addDisabled}>Add...</option>}
+        {canAdd && <option value="add">Add...</option>}
         <option value="clear">Clear</option>
       </select>
       {showCurrent && <span id={`${id}-current`} dir="auto"
@@ -38,42 +37,25 @@ function ChangeSelect({ label, value, options, onChange, help, current, canAdd, 
   </div>;
 }
 
-export default function RecordClassification({ api, record, batchCount, changes, setChanges, save, createLabel, disabled, className }) {
-  const [labels, setLabels] = useState(null);
+export default function RecordClassification({ api, record, batchCount, changes, setChanges, save, disabled, className }) {
   const [tags, setTags] = useState([]);
-  const [loadError, setLoadError] = useState(false);
   const [tagError, setTagError] = useState(false);
   const [retry, setRetry] = useState(0);
   const [addition, setAddition] = useState(null);
   const batch = batchCount != null;
-  const subjects = labels?.subjects ?? [];
-  const effectiveSubject = own(changes, 'subject_id') ? changes.subject_id : record?.subject_id;
-  const effectiveTopic = own(changes, 'topic_id') ? changes.topic_id : record?.topic_id;
-  const availableTopics = labels?.topics ?? [];
-  const topicSubject = availableTopics.find(topic => topic.id === effectiveTopic)?.subject_id;
-  const incompatibleTopic = effectiveTopic && (own(changes, 'subject_id') || own(changes, 'topic_id')) &&
-    (!effectiveSubject ? !batch || own(changes, 'subject_id') : topicSubject && topicSubject !== effectiveSubject);
   const editableTags = own(changes, 'tags') ? changes.tags ?? [] : record?.tags ?? [];
 
   useEffect(() => {
     const controller = new AbortController();
-    api.taxonomy(controller.signal).then(value => {
-      if (!controller.signal.aborted) setLabels(value);
-    }).catch(() => { if (!controller.signal.aborted) setLoadError(true); });
     api.tagOptions(controller.signal).then(value => {
       if (!controller.signal.aborted) setTags(value);
     }).catch(() => { if (!controller.signal.aborted) setTagError(true); });
     return () => controller.abort();
   }, [api, retry]);
 
-  const subjectNames = new Map(subjects.map(row => [row.id, row.name]));
   const options = {
     kind: recordTypes,
     initial_error_type: initialErrorTypes,
-    subject_id: subjects,
-    topic_id: availableTopics
-      .filter(topic => effectiveSubject ? topic.subject_id === effectiveSubject : batch && !own(changes, 'subject_id'))
-      .map(topic => ({ ...topic, name: effectiveSubject ? topic.name : subjectNames.get(topic.subject_id) + ' / ' + topic.name })),
     tags: [...new Set([...tags, ...editableTags])].map(tag => ({ id: tag, name: tag })),
   };
 
@@ -102,29 +84,16 @@ export default function RecordClassification({ api, record, batchCount, changes,
     else update(key, value.slice(4));
   }
 
-  async function add() {
+  function add() {
     if (disabled || !addition?.name.trim()) return;
-    const { key } = addition;
-    const name = addition.name.trim();
-    if (key === 'tags') {
-      addTag(name.toLowerCase());
-      setAddition(null);
-      return;
-    }
-    if (key === 'topic_id' && !effectiveSubject) return;
-    const label = await createLabel(name, key === 'topic_id' ? effectiveSubject : null);
-    if (!label) return;
-    const group = key === 'topic_id' ? 'topics' : 'subjects';
-    setLabels(previous => ({ ...previous, [group]: [...previous[group], label] }));
-    update(key, label.id);
+    addTag(addition.name.trim().toLowerCase());
     setAddition(null);
   }
 
-  const canSave = !addition && !incompatibleTopic && Object.keys(changes).length > 0;
+  const canSave = !addition && Object.keys(changes).length > 0;
   const currentLabel = key => {
     if (!record || !record[key]) return '';
     if (key === 'tags') return record.tags.join(', ');
-    if (key === 'topic_id') return availableTopics.find(topic => topic.id === record[key])?.name;
     return options[key].find(option => option.id === record[key])?.name;
   };
   const currentOption = key => key !== 'tags' && options[key].some(option => option.id === record?.[key])
@@ -133,7 +102,7 @@ export default function RecordClassification({ api, record, batchCount, changes,
     onSubmit={event => { event.preventDefault(); if (canSave && !disabled) void save(changes); }}>
     <fieldset disabled={disabled} className="min-w-0 space-y-3">
       <legend className="mb-3 font-semibold">{batch ? `Batch classification · ${batchCount} selected` : 'Classification'}</legend>
-      {batch && <p className="text-gray-600 dark:text-gray-300">Changing the subject requires setting or clearing any incompatible topic. Selected tags replace existing tags on the selected records.</p>}
+      {batch && <p className="text-gray-600 dark:text-gray-300">Selected tags replace existing tags on the selected records.</p>}
       <div className="grid gap-3 sm:grid-cols-2">
         {fields.map(([key, label]) => <div key={key}>
           <ChangeSelect label={label} options={options[key]} current={currentLabel(key)}
@@ -144,16 +113,13 @@ export default function RecordClassification({ api, record, batchCount, changes,
               if (addition?.key === key) setAddition(null);
               update(key, undefined);
             } : null}
-            canAdd={['subject_id', 'topic_id', 'tags'].includes(key)}
-            addDisabled={(key === 'subject_id' && !labels) || (key === 'topic_id' && (!labels || !effectiveSubject))}
+            canAdd={key === 'tags'}
             tagCount={key === 'tags' && own(changes, 'tags') ? editableTags.length : 0}
             help={!batch && key === 'kind' ? <ClassificationHelp label="Type" options={recordTypes} />
               : !batch && key === 'initial_error_type' ? <ClassificationHelp label="Initial error type" options={initialErrorTypes}
                 intro="Your preliminary assessment. Leave the value unchanged if you are unsure." /> : null} />
-          {key === 'topic_id' && !effectiveSubject &&
-            <p className="mt-1 text-xs text-gray-600 dark:text-gray-300">Choose a subject before adding a topic.</p>}
           {addition?.key === key && <div className="mt-2">
-            <label>{key === 'tags' ? 'Tag name' : `${label} name`}
+            <label>Tag name
               <input className={control} autoFocus value={addition.name}
                 onChange={event => setAddition({ key, name: event.target.value })}
                 onKeyDown={event => {
@@ -161,9 +127,7 @@ export default function RecordClassification({ api, record, batchCount, changes,
                 }} />
             </label>
             <div className="mt-2 flex flex-wrap gap-2">
-              <button type="button" className={secondary} disabled={!addition.name.trim()} onClick={() => void add()}>
-                {key === 'tags' ? 'Add tag' : 'Create label'}
-              </button>
+              <button type="button" className={secondary} disabled={!addition.name.trim()} onClick={add}>Add tag</button>
               <button type="button" className={secondary} onClick={() => setAddition(null)}>Cancel</button>
             </div>
           </div>}
@@ -177,12 +141,9 @@ export default function RecordClassification({ api, record, batchCount, changes,
           </ul>}
         </div>)}
       </div>
-      {incompatibleTopic && <p role="alert">Choose a topic for the selected subject or clear the topic.</p>}
-      {(loadError || tagError) && <p role="alert">
-        {loadError ? 'Couldn’t load subjects and topics. ' : 'Couldn’t load existing tags. '}
-        <button type="button" className="underline" onClick={() => { setLoadError(false); setTagError(false); setRetry(n => n + 1); }}>Retry</button>
+      {tagError && <p role="alert">Couldn’t load existing tags.{' '}
+        <button type="button" className="underline" onClick={() => { setTagError(false); setRetry(value => value + 1); }}>Retry</button>
       </p>}
-      {!labels && !loadError && <p role="status">Loading subjects and topics…</p>}
       <button type="submit" disabled={!canSave} className="rounded-md bg-blue-600 text-white px-4 py-2 disabled:opacity-50">
         {batch ? 'Save batch classification' : 'Save classification'}
       </button>

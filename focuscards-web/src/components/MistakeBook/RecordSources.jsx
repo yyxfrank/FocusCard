@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCourseLibrary } from '../../hooks/useCourseLibrary.js';
-import { activeCourse, activeType, courseName, documentPath, sourceKinds, typeName } from '../../lib/mistakeBook/library.js';
+import { activeType, documentPath, sourceKinds, typeName } from '../../lib/mistakeBook/library.js';
 import { LibrarySelect, libraryButton, libraryControl } from './CourseLibrary.jsx';
 import { LibraryPdfActions } from './LibraryPdf.jsx';
 import { PdfIcon } from './LibraryIcons.jsx';
@@ -11,43 +11,17 @@ function locator(link) {
   return [link.page && `Page ${link.page}`, link.question && `Question ${link.question}`].filter(Boolean).join(' · ');
 }
 
-function SourceForm({ catalog, record, edit, busy, save, close }) {
-  const [wide, setWide] = useState(false);
-  const [course, setCourse] = useState(record.course_id ?? '');
-  const [type, setType] = useState('');
-  const [documentId, setDocument] = useState(edit?.document_id ?? '');
-  const [page, setPage] = useState(edit?.page ?? '');
-  const [question, setQuestion] = useState(edit?.question ?? '');
-  const [note, setNote] = useState(edit?.note ?? '');
-  const [id] = useState(() => edit?.id ?? crypto.randomUUID());
-  const allowedCourse = wide ? course : record.course_id;
-  const activeCourses = catalog.courses.filter(item => activeCourse(catalog, item));
-  const types = catalog.types.filter(item => item.course_id === allowedCourse && activeType(catalog, item));
-  const documents = catalog.documents.filter(doc => !doc.archived_at && doc.state === 'ready' &&
-    types.some(item => item.id === doc.resource_type_id && (!type || item.id === type)));
-  const selected = edit ? documentId : documents.find(doc => doc.id === documentId)?.id ?? '';
+function LocatorForm({ link, busy, save, close }) {
+  const [page, setPage] = useState(link.page ?? '');
+  const [question, setQuestion] = useState(link.question ?? '');
+  const [note, setNote] = useState(link.note ?? '');
 
   return <form className="rounded-md border border-gray-200 p-3 dark:border-gray-700" onSubmit={event => {
     event.preventDefault();
-    if (selected) void save({ id, documentId: selected, page, question, note, revision: edit?.revision, crossCourse: wide });
+    void save({ id: link.id, documentId: link.document_id, page, question, note, revision: link.revision });
   }}>
     <fieldset disabled={busy} className="space-y-3">
-      <legend className="font-medium">{edit ? 'Edit locator' : 'Add citation with locator'}</legend>
-      {!edit && <>
-        {record.course_id && !wide && <p>Browsing {catalog.courses.find(item => item.id === record.course_id)?.name ?? 'the record course'}.</p>}
-        <label className="flex items-center gap-2"><input type="checkbox" checked={wide} onChange={event => {
-          setWide(event.target.checked); setType(''); setDocument('');
-        }} />{record.course_id ? 'Browse another course' : 'Choose a course to browse'}</label>
-        {wide && <LibrarySelect label="Course to browse" value={course} onChange={value => { setCourse(value); setType(''); setDocument(''); }}
-          entries={activeCourses.map(item => ({ id: item.id, label: courseName(catalog, item) }))} empty="Select a course" />}
-        {allowedCourse && <>
-          <LibrarySelect label="Filter by resource type" value={type} onChange={value => { setType(value); setDocument(''); }}
-            entries={types} empty="All resource types" />
-          <LibrarySelect label="Library document" value={selected} onChange={setDocument} required
-            entries={documents.map(doc => ({ id: doc.id, label: doc.title }))} empty="Select a PDF" />
-          {!documents.length && <p>No ready PDFs in this selection.</p>}
-        </>}
-      </>}
+      <legend className="font-medium">Edit locator</legend>
       <label className="block">Page number<input type="number" min="1" max="2147483647" className={libraryControl}
         value={page} onChange={event => setPage(event.target.value)} /></label>
       <label className="block">Question locator<input className={libraryControl} maxLength={120} value={question}
@@ -55,7 +29,7 @@ function SourceForm({ catalog, record, edit, busy, save, close }) {
       <label className="block">Locator note<textarea className={libraryControl} maxLength={1000} value={note}
         onChange={event => setNote(event.target.value)} /></label>
       <div className="flex flex-wrap gap-2">
-        <button type="submit" className={libraryButton} disabled={!selected}>{edit ? 'Save locator' : 'Link source'}</button>
+        <button type="submit" className={libraryButton}>Save locator</button>
         <button type="button" className={libraryButton} onClick={close}>Cancel</button>
       </div>
     </fieldset>
@@ -153,11 +127,9 @@ function DocumentPicker({ catalog, linkedIds, busy, confirm, close }) {
   </dialog>;
 }
 
-export default function RecordSources({ userId, record, disabled, changeCourse }) {
+export default function RecordSources({ userId, record, disabled }) {
   const { api, files, data, failure, busy, run, reload } = useCourseLibrary(userId, record.id);
-  const [course, setCourse] = useState(record.course_id ?? '');
   const [editing, setEditing] = useState(null);
-  const [adding, setAdding] = useState(false);
   const [picking, setPicking] = useState(false);
   const [conflict, setConflict] = useState(false);
   const blocked = busy || disabled;
@@ -171,11 +143,10 @@ export default function RecordSources({ userId, record, disabled, changeCourse }
   const entries = sources.links.map((link, index) => ({ id: link.id,
     label: [String(index + 1) + '.', docs.get(link.document_id)?.title ?? 'Document', locator(link)].filter(Boolean).join(' ') }));
   const citation = id => entries.find(entry => entry.id === id)?.label;
-  const courses = catalog.courses.filter(item => item.id === record.course_id || activeCourse(catalog, item));
 
   async function saveLink(draft) {
     if (await run(signal => api.saveLink(record.id, draft, signal), 'Could not save the source link.')) {
-      setAdding(false); setEditing(null);
+      setEditing(null);
     }
   }
 
@@ -189,18 +160,11 @@ export default function RecordSources({ userId, record, disabled, changeCourse }
   }
 
   return <div className="mt-3 space-y-3">
-    <form className="flex flex-wrap items-end gap-2" onSubmit={event => { event.preventDefault(); void changeCourse(course); }}>
-      <div className="min-w-40 flex-1">
-        <LibrarySelect label="Record course" value={course} onChange={setCourse}
-          entries={courses.map(item => ({ id: item.id, label: courseName(catalog, item) }))} empty="No course" disabled={blocked} />
-      </div>
-      <button type="submit" className={libraryButton} disabled={blocked || (record.course_id ?? '') === course}>Save course</button>
-    </form>
     {failure && <div><p role="alert">{failure}</p><button type="button" className="underline" onClick={reload}>Reload sources</button></div>}
     <section aria-label="Linked Resources" className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="font-medium">Linked Resources <span className="text-xs font-normal text-gray-600 dark:text-gray-400">({sources.links.length})</span></h4>
-        <button type="button" className={libraryButton} disabled={blocked} onClick={() => { setAdding(false); setPicking(true); }}>
+        <button type="button" className={libraryButton} disabled={blocked} onClick={() => setPicking(true)}>
           + Link course material
         </button>
       </div>
@@ -220,19 +184,16 @@ export default function RecordSources({ userId, record, disabled, changeCourse }
             <div className="flex flex-wrap gap-x-3 gap-y-1">
               {doc?.state === 'ready' && <LibraryPdfActions files={files} doc={doc} page={link.page} />}
               <button type="button" className="underline" disabled={blocked}
-                onClick={() => { setAdding(false); setEditing(link.id); }}>Edit locator</button>
+                onClick={() => setEditing(link.id)}>Edit locator</button>
               <button type="button" className="underline" disabled={blocked} onClick={() => {
                 if (window.confirm('Unlink this resource?')) void run(signal => api.unlink(record.id, link, signal), 'Could not unlink this resource.');
               }}>Unlink</button>
             </div>
-            {editing === link.id && <SourceForm catalog={catalog} record={record} edit={link} busy={blocked} save={saveLink} close={() => setEditing(null)} />}
+            {editing === link.id && <LocatorForm link={link} busy={blocked} save={saveLink} close={() => setEditing(null)} />}
           </li>;
         })}
       </ol>}
     </section>
-    {!adding && <button type="button" className="text-sm underline disabled:opacity-50" disabled={blocked}
-      onClick={() => { setPicking(false); setEditing(null); setAdding(true); }}>Add citation with locator</button>}
-    {adding && <SourceForm key={record.course_id ?? 'unclassified'} catalog={catalog} record={record} busy={blocked} save={saveLink} close={() => setAdding(false)} />}
     {!!sources.conflicts.length && <section className="space-y-2" aria-label="Source conflicts">
       <h4 className="font-medium">Source conflicts</h4>
       {sources.conflicts.map(note => <article key={note.id} className="space-y-1 rounded-md border border-gray-200 p-2 dark:border-gray-700">

@@ -208,6 +208,13 @@ function execute(tx, { pathname, searchParams: params }, body) {
     case '/rest/v1/rpc/mb_linkable_records':
       return tx.query('select mb_linkable_records($1, $2) as scalar_result',
         [body.p_document, body.p_text]);
+    case '/rest/v1/rpc/mb_academic_context_options':
+      return tx.query('select mb_academic_context_options() as scalar_result');
+    case '/rest/v1/rpc/mb_save_record_academic_context':
+      return tx.query('select * from mb_save_record_academic_context($1,$2,$3,$4,$5,$6)',
+        [body.p_id, body.p_expected_revision, body.p_year_id, body.p_year_name, body.p_course_id, body.p_course_name]);
+    case '/rest/v1/rpc/mb_course_records':
+      return tx.query('select mb_course_records($1) as scalar_result', [body.p_course]);
     case '/rest/v1/rpc/mb_save_library_folder':
       return tx.query('select mb_save_library_folder($1,$2,$3,$4,$5,$6) as scalar_result',
         [body.p_kind, body.p_id, body.p_parent, body.p_name, body.p_revision, body.p_archived]);
@@ -299,6 +306,7 @@ function execute(tx, { pathname, searchParams: params }, body) {
         body.p_subject_id, body.p_topic_id, body.p_tags,
       ]);
     case '/rest/v1/rpc/mb_search_records':
+      assert.ok(Array.isArray(body.p_subjects) && Array.isArray(body.p_topics), 'Search RPC requires both legacy filter arguments');
       return tx.query('select mb_search_records($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) as scalar_result', [
         body.p_archived, body.p_text, body.p_from, body.p_until, body.p_subjects,
         body.p_topics, body.p_kinds, body.p_error_types, body.p_tags, body.p_before, body.p_before_id,

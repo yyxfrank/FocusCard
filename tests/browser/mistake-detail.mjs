@@ -291,7 +291,7 @@ test('Mistake Book record detail', async t => {
     assert.equal(await evidence.getByRole('textbox').count(), 0);
     assert.ok(await button(page, 'Finish').isDisabled());
     await page.setViewportSize({ width: 1280, height: 720 });
-    await page.getByLabel('Subject', { exact: true }).waitFor();
+    await page.getByRole('combobox', { name: 'Type', exact: true }).waitFor();
     const classification = page.getByRole('form', { name: 'Classification' });
     assert.ok((await classification.boundingBox()).y > (await evidence.boundingBox()).y);
     for (const control of [questionSource, page.getByLabel('Question description'), page.getByLabel('Original reasoning'),
@@ -306,13 +306,6 @@ test('Mistake Book record detail', async t => {
     await questionSource.fill('Structure EP1 · Q3');
     await page.getByRole('combobox', { name: 'Type', exact: true }).selectOption({ label: 'Problem' });
     await page.getByRole('combobox', { name: 'Initial error type', exact: true }).selectOption({ label: 'Calculation / Execution Error' });
-    await page.getByLabel('Subject', { exact: true }).selectOption('add');
-    await page.getByLabel('Subject name').fill('数学');
-    await button(page, 'Create label').click();
-    await page.getByLabel('Topic', { exact: true }).selectOption('add');
-    await page.getByLabel('Topic name').fill('代数');
-    await button(page, 'Create label').click();
-    await page.getByLabel('Topic').locator('option', { hasText: '代数' }).waitFor({ state: 'attached' });
     await page.getByLabel('Tags', { exact: true }).selectOption('add');
     await page.getByLabel('Tag name').fill(' SIGN ');
     await button(page, 'Add tag').click();
@@ -325,7 +318,6 @@ test('Mistake Book record detail', async t => {
     assert.equal(classified.question_source, null);
     assert.equal(classified.kind, 'problem');
     assert.equal(classified.initial_error_type, 'calculation_execution');
-    assert.ok(classified.topic_id && classified.subject_id);
     assert.deepEqual(classified.tags, ['sign']);
     assert.equal(await questionSource.inputValue(), 'Structure EP1 · Q3');
     await button(page, 'Save draft').click();
@@ -535,6 +527,11 @@ test('organize and recover Mistake Book records', async t => {
       (gen_random_uuid(), $1, '梁弯曲 %_lab B', now(), array['moment']),
       (gen_random_uuid(), $1, '梁弯曲 ZZlab C', now(), array['beam'])
     returning id, captured_text`, [account.user.id]);
+  const subject = crypto.randomUUID();
+  const topic = crypto.randomUUID();
+  await db.query("insert into mb_subjects(id, user_id, name) values ($1, $2, 'Mechanics')", [subject, account.user.id]);
+  await db.query("insert into mb_topics(id, user_id, subject_id, name) values ($1, $2, $3, 'Bending')", [topic, account.user.id, subject]);
+  await db.query('update mb_records set subject_id = $1, topic_id = $2 where id = $3', [subject, topic, rows[0].id]);
   const page = await openPage('/?view=mistake-book', account);
   const a = page.getByRole('button', { name: /%_LAB A/ });
   const b = page.getByRole('button', { name: /%_lab B/ });
@@ -553,7 +550,7 @@ test('organize and recover Mistake Book records', async t => {
   await page.getByRole('checkbox', { name: 'Select 梁弯曲 %_LAB A' }).check();
   await page.getByRole('checkbox', { name: 'Select 梁弯曲 %_lab B' }).check();
   const batch = page.getByRole('form', { name: 'Batch classification' });
-  assert.equal(await batch.getByRole('combobox', { name: 'Subject', exact: true }).inputValue(), '');
+  assert.equal(await batch.getByRole('combobox', { name: 'Type', exact: true }).inputValue(), '');
   assert.ok(await button(page, 'Save batch classification').isDisabled());
   await batch.getByRole('combobox', { name: 'Type', exact: true }).selectOption({ label: 'Problem' });
   await shot(page, 's15-batch');
@@ -636,17 +633,7 @@ test('organize and recover Mistake Book records', async t => {
   await button(page, 'Select records').click();
   await page.getByRole('checkbox', { name: 'Select 梁弯曲 %_LAB A' }).check();
   await page.getByRole('checkbox', { name: 'Select 梁弯曲 %_lab B' }).check();
-  const subjectSelect = batch.getByLabel('Subject', { exact: true });
-  const topicSelect = batch.getByLabel('Topic', { exact: true });
   const tagSelect = batch.getByLabel('Tags', { exact: true });
-  await subjectSelect.selectOption('add');
-  await batch.getByLabel('Subject name').fill('Engineering');
-  await batch.getByRole('button', { name: 'Create label' }).click();
-  await subjectSelect.locator('option', { hasText: 'Engineering' }).waitFor({ state: 'attached' });
-  await topicSelect.selectOption('add');
-  await batch.getByLabel('Topic name').fill('Statics');
-  await batch.getByRole('button', { name: 'Create label' }).click();
-  await topicSelect.locator('option', { hasText: 'Statics' }).waitFor({ state: 'attached' });
   await tagSelect.selectOption({ label: 'moment' });
   await tagSelect.selectOption('add');
   await batch.getByLabel('Tag name').fill(' Exam ');
@@ -655,59 +642,42 @@ test('organize and recover Mistake Book records', async t => {
   await page.getByText(/lab B · Updated/).waitFor();
   const first = await record(rows[0].id);
   const second = await record(rows[1].id);
-  assert.ok(first.subject_id && first.topic_id);
-  assert.equal(second.subject_id, first.subject_id);
-  assert.equal(second.topic_id, first.topic_id);
+  assert.deepEqual(first.tags, ['exam', 'moment']);
   assert.deepEqual(second.tags, ['exam', 'moment']);
   assert.equal(second.kind, null);
   assert.equal(first.kind, 'problem');
 
   await a.click();
   const single = page.getByRole('form', { name: 'Classification', exact: true });
-  const topicField = single.getByLabel('Topic', { exact: true });
-  await topicField.locator('option:checked', { hasText: 'Statics' }).waitFor({ state: 'attached' });
-  assert.ok(await topicField.locator('option[value=""]').evaluate(option => option.hidden));
   const typeField = single.getByRole('combobox', { name: 'Type', exact: true });
   await typeField.selectOption({ label: 'Concept' });
   await typeField.selectOption({ label: 'Problem' });
   assert.ok(await button(page, 'Save classification').isDisabled());
-  await single.getByLabel('Subject', { exact: true }).selectOption('clear');
-  await page.getByText('Choose a topic for the selected subject or clear the topic.').waitFor();
-  assert.ok(await button(page, 'Save classification').isDisabled());
-  await topicField.selectOption('clear');
+  await single.getByLabel('Tags', { exact: true }).selectOption('clear');
   await button(page, 'Save classification').click();
   await page.getByText('Classification saved.', { exact: true }).waitFor();
   const cleared = await record(rows[0].id);
-  assert.equal(cleared.subject_id, null);
-  assert.equal(cleared.topic_id, null);
-  assert.deepEqual(cleared.tags, ['exam', 'moment']);
+  assert.deepEqual(cleared.tags, []);
   assert.equal(cleared.kind, 'problem');
+  assert.equal(cleared.subject_id, subject);
+  assert.equal(cleared.topic_id, topic);
 });
 
 test('Archive date and multi-select filters use local dates and keep server results in sync', async t => {
   const { db, addAccount, openPage, shot } = await startApp(t);
   const account = await addAccount('archive_test');
-  const { rows: subjects } = await db.query(`insert into mb_subjects(user_id, name)
-    select $1, name from unnest(array['Mathematics', 'Structure', 'Materials']) name returning id, name`, [account.user.id]);
-  const ids = Object.fromEntries(subjects.map(row => [row.name, row.id]));
-  const { rows: topics } = await db.query(`insert into mb_topics(user_id, subject_id, name)
-    values ($1, $2, 'Algebra'), ($1, $3, 'Bending'), ($1, $4, 'Metals') returning id, name`,
-  [account.user.id, ids.Mathematics, ids.Structure, ids.Materials]);
-  const topicIds = Object.fromEntries(topics.map(row => [row.name, row.id]));
-  await db.query(`insert into mb_topics(user_id, subject_id, name)
-    select $1, $2, 'Topic ' || lpad(n::text, 3, '0') from generate_series(1, 85) n`, [account.user.id, ids.Mathematics]);
-  async function insert(text, date, subject, topic, kind, reason) {
+  async function insert(text, date, kind, reason, tags) {
     await db.query(`insert into mb_records(id, user_id, captured_text, published_at, archived_at, captured_at,
-        observed_at, subject_id, topic_id, kind, initial_error_type)
-      values (gen_random_uuid(), $1, $2, now(), now(), $3, '2025-01-01T12:00:00Z', $4, $5, $6, $7)`,
-    [account.user.id, text, date, ids[subject], topicIds[topic], kind, reason]);
+        observed_at, kind, initial_error_type, tags)
+      values (gen_random_uuid(), $1, $2, now(), now(), $3, '2025-01-01T12:00:00Z', $4, $5, $6)`,
+    [account.user.id, text, date, kind, reason, tags]);
   }
   // The Pacific spring-forward day lasts 23 hours.
-  await insert('Before local midnight', '2026-03-08T07:59:59Z', 'Materials', 'Metals', 'concept', 'recall_failure');
-  await insert('At local midnight', '2026-03-08T08:00:00Z', 'Mathematics', 'Algebra', 'problem', 'calculation_execution');
-  await insert('Late on local end date', '2026-03-09T06:59:59.999999Z', 'Structure', 'Bending', 'concept', 'recall_failure');
-  await insert('At exclusive upper bound', '2026-03-09T07:00:00Z', 'Mathematics', 'Algebra', 'concept', 'question_interpretation');
-  await insert('Without a type', '2026-03-09T08:00:00Z', 'Structure', 'Bending', null, null);
+  await insert('Before local midnight', '2026-03-08T07:59:59Z', 'concept', 'recall_failure', ['metals']);
+  await insert('At local midnight', '2026-03-08T08:00:00Z', 'problem', 'calculation_execution', ['algebra']);
+  await insert('Late on local end date', '2026-03-09T06:59:59.999999Z', 'concept', 'recall_failure', ['bending']);
+  await insert('At exclusive upper bound', '2026-03-09T07:00:00Z', 'concept', 'question_interpretation', ['algebra']);
+  await insert('Without a type', '2026-03-09T08:00:00Z', null, null, ['bending']);
   const page = await openPage('/?view=mistake-book', account, { timezoneId: 'America/Los_Angeles' });
   const archive = page.getByRole('region', { name: 'Archive', exact: true });
   const start = page.getByLabel('Start date', { exact: true });
@@ -726,6 +696,7 @@ test('Archive date and multi-select filters use local dates and keep server resu
   await button(page, 'All Records').click();
   await page.getByText('Filters', { exact: true }).click();
   await button(page, 'About Captured date').waitFor();
+  assert.equal(await page.getByRole('button', { name: /^(Subjects|Topics)$/ }).count(), 0);
   assert.equal(await page.getByLabel('Date field').count(), 0);
   await button(page, 'Archive').click();
   await count(5);
@@ -753,55 +724,17 @@ test('Archive date and multi-select filters use local dates and keep server resu
   assert.equal(await start.inputValue(), '');
   assert.equal(await end.inputValue(), '');
 
-  await picker('Subjects').press('Enter');
-  const subjectSearch = panel('Subjects').getByRole('searchbox', { name: 'Find subjects' });
-  await subjectSearch.waitFor();
-  await page.waitForFunction(() => document.activeElement?.getAttribute('placeholder') === 'Find subjects');
-  await shot(page, 'archive-expanded-search');
-  await panel('Subjects').getByRole('checkbox', { name: 'Mathematics' }).press('Space');
-  await count(2);
-  await panel('Subjects').getByRole('checkbox', { name: 'Structure' }).check();
-  await count(4);
-  await subjectSearch.fill('Materials');
-  assert.ok(await panel('Subjects').getByRole('checkbox', { name: 'Mathematics' }).isChecked());
-  assert.ok(await panel('Subjects').getByRole('checkbox', { name: 'Structure' }).isChecked());
-  await page.keyboard.press('Escape');
-  await picker('Subjects').getByText(/2 selected/).waitFor();
-  await shot(page, 'archive-selected-chips');
-
   await picker('Types').click();
-  await panel('Types').getByRole('checkbox', { name: 'Problem', exact: true }).check();
+  const typesPanel = panel('Types');
+  await typesPanel.getByRole('checkbox', { name: 'Problem', exact: true }).check();
   await count(1);
-  await panel('Types').getByRole('checkbox', { name: 'Concept', exact: true }).check();
-  await count(3);
-  await panel('Types').getByRole('checkbox', { name: 'Concept', exact: true }).uncheck();
+  await typesPanel.getByRole('checkbox', { name: 'Concept', exact: true }).check();
+  await count(4);
+  await typesPanel.getByRole('checkbox', { name: 'Concept', exact: true }).uncheck();
   await count(1);
-  await panel('Types').getByRole('checkbox', { name: 'Concept', exact: true }).check();
+  await typesPanel.getByRole('checkbox', { name: 'Concept', exact: true }).check();
   await page.keyboard.press('Escape');
-  await button(page, 'Remove Structure from Subjects').click();
-  await count(2);
-  await shot(page, 'archive-chip-removed');
-
-  await picker('Topics').click();
-  const topicPanel = panel('Topics');
-  await topicPanel.getByRole('checkbox', { name: 'Mathematics / Algebra' }).check();
-  await count(2);
-  await topicPanel.getByRole('searchbox', { name: 'Find topics' }).fill('085');
-  await topicPanel.getByRole('checkbox', { name: 'Mathematics / Topic 085' }).check();
-  assert.ok(await topicPanel.getByRole('checkbox', { name: 'Mathematics / Algebra' }).isChecked());
-  await topicPanel.getByRole('checkbox', { name: 'Mathematics / Topic 085' }).uncheck();
-  await page.keyboard.press('Escape');
-  await picker('Subjects').click();
-  await panel('Subjects').getByRole('checkbox', { name: 'Structure' }).check();
-  await panel('Subjects').getByRole('checkbox', { name: 'Mathematics' }).uncheck();
-  await page.getByText('Some selected topics are outside the selected subjects.', { exact: false }).waitFor();
-  await page.getByText('No matching records.', { exact: true }).waitFor();
-  await panel('Subjects').getByRole('button', { name: 'Clear all' }).click();
-  await count(2);
-  await page.keyboard.press('Escape');
-  await picker('Topics').getByText(/1 selected/).waitFor();
   await picker('Types').getByText(/2 selected/).waitFor();
-  await shot(page, 'archive-clear-subjects');
 
   await picker('Initial error types').click();
   const errors = panel('Initial error types');
@@ -813,12 +746,10 @@ test('Archive date and multi-select filters use local dates and keep server resu
   await count(1);
   await page.keyboard.press('Escape');
   await button(page, 'Remove Question Interpretation Error from Initial error types').click();
-  await count(2);
-  await button(page, 'Remove Mathematics / Algebra from Topics').click();
   await count(4);
   await button(page, 'Remove Concept from Types').click();
   await count(1);
-  for (const group of ['Topics', 'Types', 'Initial error types']) {
+  for (const group of ['Types', 'Initial error types']) {
     await picker(group).click();
     await panel(group).getByRole('checkbox').first().check();
     await panel(group).getByRole('button', { name: 'Clear all' }).click();
@@ -844,12 +775,12 @@ test('Archive date and multi-select filters use local dates and keep server resu
   await button(touch, 'Archive').tap();
   await button(touch, 'Dark').tap();
   await touch.getByText('Filters', { exact: true }).tap();
-  await button(touch, 'Subjects').tap();
-  await touch.getByRole('region', { name: 'Subjects filter' }).getByRole('checkbox', { name: 'Structure' }).tap();
-  await touch.getByRole('button', { name: 'Subjects · 1 selected' }).waitFor();
+  await button(touch, 'Types').tap();
+  await touch.getByRole('region', { name: 'Types filter' }).getByRole('checkbox', { name: 'Concept', exact: true }).tap();
+  await touch.getByRole('button', { name: 'Types · 1 selected' }).waitFor();
   await shot(touch, 'archive-dark-touch');
   await touch.touchscreen.tap(4, 4);
-  await touch.getByRole('region', { name: 'Subjects filter' }).waitFor({ state: 'hidden' });
+  await touch.getByRole('region', { name: 'Types filter' }).waitFor({ state: 'hidden' });
 
   await db.query(`insert into mb_records(id, user_id, captured_text, published_at, archived_at, kind)
     select gen_random_uuid(), $1, 'Paging sample ' || n, now(), now(),

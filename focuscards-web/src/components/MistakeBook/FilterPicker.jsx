@@ -2,7 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react';
 
 const optionPageSize = 40;
 
-export default function FilterPicker({ label, options, values, onChange, warning }) {
+export default function FilterPicker({ label, options, values, onChange }) {
   const id = useId();
   const trigger = useRef(null);
   const panel = useRef(null);
@@ -15,7 +15,7 @@ export default function FilterPicker({ label, options, values, onChange, warning
   const picks = values.map(key => lookup.get(key) ?? { id: key, name: 'Unavailable option' });
   const needle = query.trim().toLowerCase();
   const matches = useMemo(() => options?.filter(option =>
-    !selected.has(option.id) && !option.outsideScope && option.name.toLowerCase().includes(needle)
+    !selected.has(option.id) && option.name.toLowerCase().includes(needle)
   ) ?? [], [options, needle, selected]);
 
   useEffect(() => {
@@ -77,7 +77,6 @@ export default function FilterPicker({ label, options, values, onChange, warning
         </div>
       </div>
       <div className="space-y-1 p-2">
-        {warning && <p className="px-1 text-xs">{warning}</p>}
         {visible.map(option => <label key={option.id}
           className={`flex cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 wrap-anywhere ${selected.has(option.id)
             ? 'bg-blue-50 dark:bg-gray-700' : 'hover:bg-gray-100 dark:hover:bg-gray-700/60'}`}>
@@ -88,7 +87,7 @@ export default function FilterPicker({ label, options, values, onChange, warning
               if (checkbox.checked) onChange([...values, option.id]);
               else {
                 remove(option.id);
-                if (option.outsideScope || !option.name.toLowerCase().includes(needle)) {
+                if (!option.name.toLowerCase().includes(needle)) {
                   search.current.focus({ preventScroll: true });
                 }
               }
@@ -98,7 +97,7 @@ export default function FilterPicker({ label, options, values, onChange, warning
                 }
               });
             }} />
-          <span>{option.name}{option.outsideScope && <span className="block text-xs text-gray-600 dark:text-gray-300">Outside selected subjects</span>}</span>
+          <span>{option.name}</span>
         </label>)}
         {!matches.length && <p className="px-2 py-1 text-xs text-gray-600 dark:text-gray-300">No other matching options.</p>}
         {matches.length > limit && <button type="button" className="px-2 py-1 underline"

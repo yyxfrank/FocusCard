@@ -68,10 +68,12 @@ test('folder explorer navigates, uploads into the selected folder and links mist
 
   await button(page, 'Inbox').click();
   await page.getByRole('button', { name: /A derivative sign error/ }).click();
+  await page.getByRole('heading', { name: 'Academic Context', exact: true }).waitFor();
+  await page.getByLabel('Academic Year', { exact: true }).selectOption({ label: 'IB' });
+  await page.getByLabel('Course', { exact: true }).selectOption({ label: 'Control' });
+  await button(page, 'Save academic context').click();
+  await page.getByText('Academic context saved.', { exact: true }).waitFor();
   await page.getByText('Linked Resources', { exact: true }).click();
-  await page.getByLabel('Record course').selectOption({ label: 'IB / Control' });
-  await button(page, 'Save course').click();
-  await page.getByText('Course saved.', { exact: true }).waitFor();
 
   await button(page, '+ Link course material').click();
   const picker = page.getByRole('dialog', { name: 'Link course material' });
@@ -85,11 +87,18 @@ test('folder explorer navigates, uploads into the selected folder and links mist
   await button(page, 'Save locator').click();
   await page.getByText('Page 1 · Question Q1', { exact: true }).waitFor();
 
-  await button(page, 'Add citation with locator').click();
-  await page.getByLabel('Library document').selectOption({ label: 'Practice paper' });
-  await page.getByLabel('Page number').fill('1');
-  await page.getByLabel('Question locator').fill('Q2');
-  await button(page, 'Link source').click();
+  assert.equal(await button(page, 'Add citation with locator').count(), 0);
+  // Existing records can have multiple locators for one PDF.
+  await db.transaction(async tx => {
+    await tx.exec('set local role authenticated');
+    await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [owner.user.id]);
+    await tx.query(`select mb_save_record_document(gen_random_uuid(), record_id, document_id, 1, 'Q2', null, null, false)
+      from mb_record_documents where question = 'Q1'`);
+  });
+  const sourcesToggle = page.getByText('Linked Resources', { exact: true });
+  await sourcesToggle.click();
+  await page.getByRole('region', { name: 'Linked Resources' }).waitFor({ state: 'hidden' });
+  await sourcesToggle.click();
   await page.getByText('Page 1 · Question Q2', { exact: true }).waitFor();
   await button(page, 'Add conflict note').click();
   await page.getByLabel('First citation').selectOption({ index: 1 });
@@ -179,6 +188,98 @@ test('folder explorer navigates, uploads into the selected folder and links mist
   assert.deepEqual((await db.query('select state, charged_bytes from mb_files')).rows, [{ state: 'deleted', charged_bytes: 0 }]);
   assert.equal((await db.query('select count(*)::int as n from mb_documents')).rows[0].n, 0);
   assert.equal((await db.query("select count(*)::int as n from storage.objects where bucket_id = 'mistake-book'")).rows[0].n, 0);
+});
+
+test('academic context reuses Course Library folders and creates missing ones on save', { timeout: 90_000 }, async t => {
+  const { addAccount, openPage, db } = await startApp(t);
+  const owner = await addAccount('academic_context');
+  const page = await openPage('/?view=mistake-book', owner);
+  const capture = page.getByRole('textbox', { name: 'Quick capture' });
+  for (const text of ['Mistake for new course', 'Mistake reusing context']) {
+    await capture.fill(text);
+    await button(page, 'Save to Inbox').click();
+    await page.getByText('Saved to Inbox', { exact: true }).waitFor();
+  }
+  const record = async text => (await db.query('select * from mb_records where captured_text = $1', [text])).rows[0];
+  const counts = async () => ({
+    years: (await db.query('select count(*)::int as n from mb_years where user_id = $1', [owner.user.id])).rows[0].n,
+    courses: (await db.query('select count(*)::int as n from mb_courses where user_id = $1', [owner.user.id])).rows[0].n,
+  });
+
+  await button(page, 'Inbox').click();
+  await page.getByRole('button', { name: /Mistake for new course/ }).click();
+  await page.getByRole('heading', { name: 'Academic Context', exact: true }).waitFor();
+  const classification = page.getByRole('form', { name: 'Classification', exact: true });
+  assert.equal(await classification.getByLabel('Subject', { exact: true }).count(), 0);
+  assert.equal(await classification.getByLabel('Topic', { exact: true }).count(), 0);
+  const context = page.getByRole('form', { name: 'Academic context', exact: true });
+  assert.deepEqual(await counts(), { years: 0, courses: 0 });
+  await context.getByLabel('Academic Year', { exact: true }).selectOption('add');
+  await context.getByLabel('New academic year name', { exact: true }).fill('Part II');
+  assert.match(await context.getByLabel('Academic Year', { exact: true }).locator('option:checked').textContent(), /Create “Part II”/);
+  await context.getByLabel('Course', { exact: true }).selectOption('add');
+  await context.getByLabel('New course name', { exact: true }).fill('Advanced Robotics');
+  assert.deepEqual(await counts(), { years: 0, courses: 0 });
+  assert.equal(await button(context, 'Save academic context').isDisabled(), false);
+  await button(context, 'Save academic context').click();
+  await page.getByText('Academic context saved.', { exact: true }).waitFor();
+  assert.deepEqual(await counts(), { years: 1, courses: 1 });
+  const { rows: [part] } = await db.query('select * from mb_years where user_id = $1', [owner.user.id]);
+  const { rows: [robotics] } = await db.query('select * from mb_courses where user_id = $1', [owner.user.id]);
+  assert.equal(part.name, 'Part II');
+  assert.equal(robotics.name, 'Advanced Robotics');
+  assert.equal(robotics.year_id, part.id);
+  const first = await record('Mistake for new course');
+  assert.equal(first.academic_year_id, part.id);
+  assert.equal(first.course_id, robotics.id);
+  await button(page, 'Part II / Advanced Robotics ↗').waitFor();
+  await button(page, 'Back to Inbox').click();
+
+  await page.getByRole('button', { name: /Mistake reusing context/ }).click();
+  await page.getByRole('heading', { name: 'Academic Context', exact: true }).waitFor();
+  const secondContext = page.getByRole('form', { name: 'Academic context', exact: true });
+  await secondContext.getByLabel('Academic Year', { exact: true }).selectOption({ label: 'Part II' });
+  await secondContext.getByLabel('Course', { exact: true }).selectOption({ label: 'Advanced Robotics' });
+  await button(secondContext, 'Save academic context').click();
+  await page.getByText('Academic context saved.', { exact: true }).waitFor();
+  assert.deepEqual(await counts(), { years: 1, courses: 1 });
+  const secondReused = await record('Mistake reusing context');
+  assert.equal(secondReused.academic_year_id, part.id);
+  assert.equal(secondReused.course_id, robotics.id);
+
+  await secondContext.getByLabel('Academic Year', { exact: true }).selectOption('add');
+  await secondContext.getByLabel('New academic year name', { exact: true }).fill('IA');
+  await secondContext.getByLabel('Course', { exact: true }).selectOption('add');
+  await secondContext.getByLabel('New course name', { exact: true }).fill('Engineering');
+  await button(secondContext, 'Save academic context').click();
+  await page.getByText('Academic context saved.', { exact: true }).waitFor();
+  assert.deepEqual(await counts(), { years: 2, courses: 2 });
+  const secondEdited = await record('Mistake reusing context');
+  const { rows: [ia] } = await db.query("select * from mb_years where user_id = $1 and name = 'IA'", [owner.user.id]);
+  const { rows: [engineering] } = await db.query("select * from mb_courses where user_id = $1 and name = 'Engineering'", [owner.user.id]);
+  assert.equal(secondEdited.academic_year_id, ia.id);
+  assert.equal(secondEdited.course_id, engineering.id);
+
+  // Changing the year clears a course that belongs to another year.
+  await secondContext.getByLabel('Academic Year', { exact: true }).selectOption({ label: 'Part II' });
+  assert.equal(await secondContext.getByLabel('Course', { exact: true }).inputValue(), '');
+  await secondContext.getByLabel('Academic Year', { exact: true }).selectOption({ label: 'IA' });
+  await secondContext.getByLabel('Course', { exact: true }).selectOption({ label: 'Engineering' });
+  assert.equal(await button(secondContext, 'Save academic context').isDisabled(), true);
+  await button(page, 'Back to Inbox').click();
+
+  // The saved academic context navigates directly to the course folder.
+  await page.getByRole('button', { name: /Mistake for new course/ }).click();
+  await button(page, 'Part II / Advanced Robotics ↗').click();
+  const crumb = page.getByRole('navigation', { name: 'Folder path' });
+  await page.getByRole('heading', { name: 'Course Library', exact: true }).waitFor();
+  assert.match(await crumb.innerText(), /Course Library\s*\/\s*Part II\s*\/\s*Advanced Robotics/);
+  await page.getByText('No documents yet. Add your first course resource.', { exact: true }).waitFor();
+  await page.getByRole('tab', { name: 'Documents (0)' }).waitFor();
+  await page.getByRole('tab', { name: 'Related Mistakes (1)' }).click();
+  const related = page.getByRole('list', { name: 'Related mistakes' });
+  await related.getByText('Mistake for new course', { exact: true }).waitFor();
+  assert.equal((await db.query('select count(*)::int as n from mb_record_documents where user_id = $1', [owner.user.id])).rows[0].n, 0);
 });
 
 test('mobile folder explorer drills into folders and shows documents', { timeout: 60_000 }, async t => {

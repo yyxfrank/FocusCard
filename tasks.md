@@ -726,7 +726,9 @@ source.
 
 ### S2.3.1 --- Course Library 2.4: Folder Explorer and Bidirectional Mistake Linking
 
-**Status: AWAITING USER VERIFICATION**
+**Status: DONE**
+
+Committed in `7998041` and `b71ddcd`. Migration `008` executed by the user.
 
 **Implementation.** Course Library now renders the existing
 Academic Year → Course → Resource Type hierarchy as a two-panel folder
@@ -787,6 +789,71 @@ $env:NODE_PATH = Join-Path $env:USERPROFILE '.cache/codex-runtimes/codex-primary
 $env:BROWSER_CHANNEL = 'msedge'
 $env:FOCUSCARD_ATTACHMENT_SCREENSHOTS = '0'
 node --test --test-concurrency=1 tests/browser/mistake-course-library.mjs
+```
+
+
+### S2.3.2 --- MistakeBook Academic Context and Course Library integration
+
+**Status: AWAITING USER VERIFICATION**
+
+**Implementation.** MistakeBook Record Detail now has a separate
+Academic Context section with optional Academic Year and Course selectors
+that reuse Course Library's existing `mb_years` and `mb_courses` rows.
+Subject and Topic were removed from the Classification UI and batch
+classification; existing legacy `subject_id` / `topic_id` columns and
+values are preserved. The duplicate Record course control in Linked
+Resources was removed. Academic context is saved through the transactional
+`mb_save_record_academic_context` RPC, which reuses existing categories,
+normalizes whitespace and case, creates missing rows once, and rolls back
+with the record update on failure. New courses copy the owner's existing
+Resource Type names as empty folders. Existing course assignments backfill
+`academic_year_id`; legacy Subject names map only when exactly one matching
+Course name exists for the owner, otherwise they remain untouched.
+
+Course Library selects a Course as a folder with separate Documents and
+Related Mistakes tabs and counts. Newly created courses show the empty
+document state and records appear under Related Mistakes. The saved
+academic context in Record Detail is a link that opens the exact Course
+Library course folder. Document-mistake links remain explicit and
+independent.
+
+Apply `202612260009_mistake_book_academic_context.sql` after
+`202612260008`. It adds `mb_records.academic_year_id`, a course/year
+consistency trigger and foreign keys, owner-scoped `mb_academic_context_options`
+and `mb_course_records` reads, and the academic-context save RPC. No table
+for a separate Subject/Course system was added.
+
+**Record list follow-up.** All Records and Archive render without the
+retired Subject and Topic controls. Searches pass empty arrays for the
+existing RPC arguments, and record edits preserve legacy Subject and
+Topic values. Linked Resources uses Link course material to attach a
+document and Edit locator to update an existing citation.
+
+**Local verification.** `node --test tests/mistake-files.test.mjs`
+passed 19 tests, including legacy mapping, existing-category reuse, new
+year/course creation, duplicate prevention, failed-save rollback, owner
+isolation, related mistakes and preserved legacy columns.
+`tests/browser/mistake-course-library.mjs` passed all three Edge tests,
+including academic context creation, edit, year-dependent course clearing,
+folder auto-creation, Related Mistakes and context-link navigation.
+`organize and recover` and `Archive date and multi-select filters` in
+`tests/browser/mistake-detail.mjs` passed. The other nested tests in
+`Mistake Book record detail` pass, while the suite still reports the
+pre-existing duplicate-key console warning on unmodified `dce1611`.
+Web lint and build passed with the existing chunk-size warning. Screenshots
+were saved under `screenshots/academic-context/`. Hosted Supabase and
+migration `009` were not run.
+
+```powershell
+node --test tests/mistake-files.test.mjs
+npm.cmd test
+npm.cmd --prefix focuscards-web run lint
+npm.cmd --prefix focuscards-web run build
+$env:NODE_PATH = Join-Path $env:USERPROFILE '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules'
+$env:BROWSER_CHANNEL = 'msedge'
+$env:FOCUSCARD_ATTACHMENT_SCREENSHOTS = '0'
+node --test --test-concurrency=1 tests/browser/mistake-course-library.mjs
+node --test --test-concurrency=1 --test-name-pattern 'organize and recover|Archive date' tests/browser/mistake-detail.mjs
 ```
 
 

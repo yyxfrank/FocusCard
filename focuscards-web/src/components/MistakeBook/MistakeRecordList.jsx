@@ -3,23 +3,6 @@ import RecordClassification from './RecordClassification.jsx';
 import { RecordSearch } from './RecordOrganization.jsx';
 import { imageCaptureTitle } from '../../lib/mistakeBook/records.js';
 
-function useRecordLabels(api, enabled) {
-  const [labels, setLabels] = useState(null);
-  const [error, setError] = useState(false);
-  const [retry, setRetry] = useState(0);
-  useEffect(() => {
-    if (!enabled) return;
-    const controller = new AbortController();
-    api.taxonomy(controller.signal).then(value => {
-      if (!controller.signal.aborted) setLabels(value);
-    }).catch(() => {
-      if (!controller.signal.aborted) setError(true);
-    });
-    return () => controller.abort();
-  }, [api, enabled, retry]);
-  return { labels, error, retry: () => { setError(false); setRetry(value => value + 1); } };
-}
-
 const timestamp = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 const RecordList = memo(function RecordList({ rows, openRecord, busy, selecting, selected, toggleRecord }) {
@@ -62,7 +45,6 @@ export default function MistakeRecordList({ title, view, api, filters, onSearch,
   const [changes, setChanges] = useState({});
   const [saving, setSaving] = useState(false);
   const request = useRef(null);
-  const taxonomy = useRecordLabels(api, view !== 'inbox');
   useEffect(() => () => request.current?.abort(), []);
 
   function toggleRecord(record) {
@@ -119,32 +101,10 @@ export default function MistakeRecordList({ title, view, api, filters, onSearch,
     }
   }
 
-  async function createLabel(name, subjectId) {
-    if (request.current || busy) return;
-    const controller = new AbortController();
-    request.current = controller;
-    setSaving(true);
-    onBatchBusy(true);
-    setBatchError('');
-    try {
-      const label = await api.createLabel(name, subjectId, controller.signal);
-      if (!controller.signal.aborted) {
-        if (view !== 'inbox') taxonomy.retry();
-        return label;
-      }
-    } catch (error) {
-      if (!controller.signal.aborted) setBatchError(error.code === '23505'
-        ? 'A label with this name already exists.' : 'Couldn’t create the label. Try again.');
-    } finally {
-      request.current = null;
-      if (!controller.signal.aborted) { setSaving(false); onBatchBusy(false); }
-    }
-  }
-
   const locked = busy || saving;
   const searchable = view !== 'inbox';
   const filtered = Boolean(filters.text || filters.from || filters.until
-    || [filters.subjects, filters.topics, filters.kinds, filters.errorTypes, filters.tags].some(values => values?.length));
+    || [filters.kinds, filters.errorTypes, filters.tags].some(values => values?.length));
   return (
     <section className="mt-4" aria-labelledby="mistake-list-title" aria-busy={loading}>
       <div className="flex items-center justify-between mb-3 text-sm">
@@ -160,7 +120,7 @@ export default function MistakeRecordList({ title, view, api, filters, onSearch,
           {loading && rows.length ? 'Updating…' : 'Refresh'}
         </button>
       </div>
-      {searchable && <RecordSearch filters={filters} onApply={search} taxonomy={taxonomy} disabled={locked} />}
+      {searchable && <RecordSearch filters={filters} onApply={search} disabled={locked} />}
       {rows.length > 0 && <div className="mb-3 flex items-center gap-3 text-sm">
         <button type="button" className="underline disabled:opacity-50" disabled={locked}
           aria-pressed={selecting} onClick={() => { setSelecting(!selecting); setSelected(new Map()); setChanges({}); }}>
@@ -178,14 +138,14 @@ export default function MistakeRecordList({ title, view, api, filters, onSearch,
           <span>{view === 'archive' ? 'Return selected records to active lists.' : 'Move selected records to Archive.'}</span>
         </div>
         <RecordClassification api={api} batchCount={selected.size} changes={changes} setChanges={setChanges}
-          createLabel={createLabel} className="mb-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 text-sm"
+          className="mb-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 text-sm"
           disabled={locked || loading} save={patch => save('classification', patch)} />
       </>}
       {batchError && <p role="alert" className="mb-3 text-sm">{batchError}</p>}
       {outcomes.length > 0 && <div role="status" className="mb-3 rounded-lg border border-gray-200 dark:border-gray-700 p-3 text-sm">
         <p className="font-semibold">Batch results</p>
         {outcomes.map(({ id, status, text, updatedLabel }) => <p className="mt-1 wrap-anywhere" key={id}>{text} · {
-          { updated: updatedLabel, stale: 'Stale — select the refreshed record to retry', failed: 'Failed — check classification values and subject/topic pairing' }[status]
+          { updated: updatedLabel, stale: 'Stale — select the refreshed record to retry', failed: 'Failed — check classification values' }[status]
         }</p>)}
       </div>}
       {error && <div role="alert" className="mb-3 flex items-center justify-between gap-3 rounded-lg bg-red-50 dark:bg-red-950 p-4 text-sm text-red-800 dark:text-red-200">

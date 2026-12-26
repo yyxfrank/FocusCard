@@ -4,6 +4,7 @@ import { imageCaptureTitle } from '../../lib/mistakeBook/records.js';
 import RecordClassification from './RecordClassification.jsx';
 import Attachments from './Attachments.jsx';
 import RecordSources from './RecordSources.jsx';
+import AcademicContext from './AcademicContext.jsx';
 
 const contentFields = [
   ['question_source', 'Question source', 'e.g. Structure EP1 · Q3'],
@@ -40,7 +41,7 @@ function Feedback({ value }) {
   </p>;
 }
 
-export default function RecordDetail({ api, id, userId, navigation, captureWarning, listTitle, onBack }) {
+export default function RecordDetail({ api, id, userId, navigation, captureWarning, listTitle, onBack, openLibrary }) {
   const [record, setRecord] = useState(null);
   const [content, setContent] = useState(null);
   const [classification, setClassification] = useState({});
@@ -75,12 +76,10 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
       } else {
         const message = action === 'archive'
           ? 'Couldn’t confirm this archive change. Reload the record or try again.'
-          : action === 'label'
-          ? error?.code === '23505'
-            ? 'A label with that name already exists. Reload the record to refresh the list of labels.'
-            : 'Couldn’t create the label. Try again.'
+          : action === 'academic'
+          ? 'Couldn’t save the academic context. Your selection is still here. Try saving again.'
           : 'Couldn’t confirm the save. Your edits are still here. Try saving again.';
-        const section = action === 'course' ? 'course' : ['content', 'archive'].includes(action) ? 'content' : 'classification';
+        const section = action === 'academic' ? 'academic' : ['content', 'archive'].includes(action) ? 'content' : 'classification';
         setFeedback({ section, error: true, message });
       }
     } finally {
@@ -134,6 +133,16 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
         ? 'Draft saved. Find this record in All Records.'
         : section === 'content' ? 'Draft saved.' : 'Classification saved.';
       setFeedback({ section, message });
+    });
+  }
+
+  function saveAcademic(draft) {
+    return perform('academic', async signal => {
+      const next = await api.saveAcademicContext(record, draft, signal);
+      if (signal.aborted) return null;
+      setRecord(next);
+      setFeedback({ section: 'academic', message: 'Academic context saved.' });
+      return next;
     });
   }
 
@@ -205,23 +214,21 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
               <p dir="auto" className="mt-2 max-h-24 overflow-y-auto text-sm whitespace-pre-wrap wrap-anywhere select-text">{record.captured_text ?? imageCaptureTitle(record)}</p>
             </section>
             <section className={panel}>
-              <RecordClassification key={taxonomyVersion} api={api} record={record} changes={classification} setChanges={setClassification}
-                disabled={busy || conflict} save={() => save('classification')}
-                createLabel={(name, subjectId) => perform('label', signal => api.createLabel(name, subjectId, signal))} />
+              <RecordClassification key={`classification/${taxonomyVersion}`} api={api} record={record} changes={classification} setChanges={setClassification}
+                disabled={busy || conflict} save={() => save('classification')} />
               <Feedback value={feedback?.section === 'classification' ? feedback : null} />
+            </section>
+            <section className={panel} aria-labelledby="academic-context-title">
+              <AcademicContext key={`academic/${taxonomyVersion}`} api={api} record={record} disabled={busy || conflict}
+                save={saveAcademic} openLibrary={openLibrary}
+                clearFeedback={() => setFeedback(previous => previous?.section === 'academic' ? null : previous)} />
+              <Feedback value={feedback?.section === 'academic' ? feedback : null} />
             </section>
             <Attachments key={`${userId}/${record.id}`} userId={userId} recordId={record.id}
               imageOnly={record.captured_text === null} onChanged={refreshAttachmentRevision} />
             <details className={panel} onToggle={event => setSourcesOpen(event.currentTarget.open)}>
               <summary className="cursor-pointer font-semibold">Linked Resources</summary>
-              {sourcesOpen && <RecordSources userId={userId} record={record} disabled={busy || conflict}
-                changeCourse={course => perform('course', async signal => {
-                  const next = await api.setCourse(record, course, signal);
-                  if (signal.aborted) return;
-                  setRecord(next);
-                  setFeedback({ section: 'course', message: 'Course saved.' });
-                })} />}
-              <Feedback value={feedback?.section === 'course' ? feedback : null} />
+              {sourcesOpen && <RecordSources userId={userId} record={record} disabled={busy || conflict} />}
             </details>
           </div>
 

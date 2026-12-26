@@ -308,7 +308,7 @@ function LinkedMistakes({ api, doc, blocked, canLink, run, openRecord }) {
   </section>;
 }
 
-export default function CourseLibrary({ userId, onBusyChange, openRecord }) {
+export default function CourseLibrary({ userId, onBusyChange, openRecord, initialTarget, onInitialTargetHandled }) {
   const { api, files, data, failure, busy, run, reload } = useCourseLibrary(userId);
   const [path, setPath] = useState({});
   const [expanded, setExpanded] = useState(() => new Set());
@@ -319,6 +319,11 @@ export default function CourseLibrary({ userId, onBusyChange, openRecord }) {
   const [docEditor, setDocEditor] = useState(null);
   const [progress, setProgress] = useState('');
   const [autoViewId, setAutoViewId] = useState(null);
+  const [courseTab, setCourseTab] = useState('documents');
+  const [related, setRelated] = useState({ id: null, rows: [], loading: false, error: false });
+  const [relatedRetry, setRelatedRetry] = useState(0);
+  const catalog = data?.catalog;
+  const courseIdForPath = path.course ?? null;
   useEffect(() => { onBusyChange(busy); }, [busy, onBusyChange]);
   useEffect(() => () => onBusyChange(false), [onBusyChange]);
   useEffect(() => {
@@ -326,8 +331,39 @@ export default function CourseLibrary({ userId, onBusyChange, openRecord }) {
     const timer = window.setTimeout(() => setAutoViewId(null), 0);
     return () => window.clearTimeout(timer);
   }, [autoViewId]);
-
-  const catalog = data?.catalog;
+  useEffect(() => {
+    if (!courseIdForPath) {
+      setRelated({ id: null, rows: [], loading: false, error: false });
+      return undefined;
+    }
+    const controller = new AbortController();
+    setRelated(previous => ({ id: courseIdForPath, rows: previous.id === courseIdForPath ? previous.rows : [], loading: true, error: false }));
+    api.courseRecords(courseIdForPath, controller.signal).then(rows => {
+      if (!controller.signal.aborted) setRelated({ id: courseIdForPath, rows: Array.isArray(rows) ? rows : [], loading: false, error: false });
+    }).catch(() => {
+      if (!controller.signal.aborted) setRelated(previous => ({ ...previous, id: courseIdForPath, loading: false, error: true }));
+    });
+    return () => controller.abort();
+  }, [api, courseIdForPath, relatedRetry]);
+  useEffect(() => {
+    if (!catalog || !initialTarget) return;
+    const targetCourse = initialTarget.courseId ? catalog.courses.find(item => item.id === initialTarget.courseId) : null;
+    const targetYear = targetCourse ? catalog.years.find(item => item.id === targetCourse.year_id)
+      : initialTarget.yearId ? catalog.years.find(item => item.id === initialTarget.yearId) : null;
+    if (targetCourse && targetYear) {
+      setPath({ year: targetYear.id, course: targetCourse.id });
+      setCourseTab('documents');
+      setExpanded(previous => new Set(previous).add(targetYear.id).add(targetCourse.id));
+      setPane('docs');
+    } else if (targetYear) {
+      setPath({ year: targetYear.id });
+      setExpanded(previous => new Set(previous).add(targetYear.id));
+      setPane('tree');
+    }
+    setFolderEditor(null);
+    setDocEditor(null);
+    onInitialTargetHandled?.();
+  }, [catalog, initialTarget, onInitialTargetHandled]);
   if (!catalog) return <section className={panel} aria-label="Course Library">
     {failure ? <><p role="alert">{failure}</p><button type="button" className={libraryButton} onClick={reload}>Retry library</button></>
       : <p role="status">Loading Course Library…</p>}
@@ -375,7 +411,8 @@ export default function CourseLibrary({ userId, onBusyChange, openRecord }) {
   function selectCourse(parent, item) {
     setPath({ year: parent.id, course: item.id });
     expand(parent.id, item.id);
-    setPane('tree');
+    setPane('docs');
+    setCourseTab('documents');
     setFolderEditor(null);
     setDocEditor(null);
   }
@@ -470,8 +507,53 @@ export default function CourseLibrary({ userId, onBusyChange, openRecord }) {
     if (removed && docEditor?.doc?.id === doc.id) setDocEditor(null);
   }
 
-  const editorVisible = docEditor && (!docEditor.doc || documents.some(doc => doc.id === docEditor.doc.id && doc.state === 'ready'));
-  const selectedDocType = docEditor?.doc && catalog.types.find(item => item.id === docEditor.doc.resource_type_id);
+  const courseDocuments = course ? catalog.documents.filter(doc => {
+    const docType = catalog.types.find(item => item.id === doc.resource_type_id);
+    return docType?.course_id === course.id && visible(doc);
+  }) : [];
+  const relatedForCourse = course && related.id === course.id
+    ? related : { id: course?.id ?? null, rows: [], loading: Boolean(course), error: false };
+  const editorDocument = docEditor?.doc;
+  const editorVisible = docEditor && (!editorDocument || catalog.documents.some(doc => doc.id === editorDocument.id && doc.state === 'ready'));
+  const editorFolder = editorDocument?.resource_type_id ?? type?.id ?? null;
+  const selectedDocType = editorDocument && catalog.types.find(item => item.id === editorDocument.resource_type_id);
+  const documentRow = (doc, showType = false) => <li key={doc.id} className="flex items-start gap-3 py-3 text-sm">
+    <PdfIcon className="mt-0.5 size-5" />
+    <div className="min-w-0 flex-1 space-y-1">
+      <p className="wrap-anywhere font-medium">{doc.title}{doc.archived_at && ' (archived)'}</p>
+      {showType && <p className="wrap-anywhere text-xs text-gray-600 dark:text-gray-400">
+        {typeName(catalog, catalog.types.find(item => item.id === doc.resource_type_id))}
+      </p>}
+      <p className="wrap-anywhere text-xs text-gray-600 dark:text-gray-400">
+        {[formatBytes(doc.expected_bytes), sourceKinds[doc.source_kind]].filter(Boolean).join(' · ')}
+      </p>
+      <div className="flex flex-wrap gap-x-3 gap-y-1">
+        {doc.state === 'ready' ? <>
+          <LibraryPdfActions files={files} doc={doc} autoView={autoViewId === doc.id} />
+          <button type="button" className="underline" disabled={busy} onClick={() => showDocEditor(doc)}>Manage document</button>
+          <button type="button" className="text-red-700 underline dark:text-red-300" disabled={busy}
+            onClick={() => void removeDocument(doc)}>Delete document</button>
+        </> : <>
+          <span>{doc.state === 'deleting' ? 'Deletion pending' : 'Upload pending'}</span>
+          {doc.state === 'pending' && <button type="button" className="underline" disabled={busy}
+            onClick={() => run(signal => files.recover(doc.file_id, signal))}>Check upload</button>}
+          {doc.state === 'pending' && <label className="cursor-pointer underline">Choose original PDF
+            <input type="file" className="sr-only" accept="application/pdf,.pdf" disabled={busy} aria-label={`Resume ${doc.title}`}
+              onChange={event => {
+                const file = event.target.files[0];
+                event.target.value = '';
+                if (!file) return;
+                void run(async signal => {
+                  if (file.name !== doc.original_filename || file.size !== doc.expected_bytes) throw new Error('Choose the original PDF for this upload.');
+                  try { await uploadPdf(doc.file_id, file, signal); } finally { setProgress(''); }
+                });
+              }} /></label>}
+          <button type="button" className="underline" disabled={busy} onClick={() => void removeDocument(doc)}>
+            {doc.state === 'deleting' ? 'Retry deletion' : 'Cancel upload'}</button>
+        </>}
+      </div>
+    </div>
+  </li>;
   const crumbs = [{
     label: 'Course Library',
     run: () => { setPath({}); setPane('tree'); setFolderEditor(null); setDocEditor(null); },
@@ -599,59 +681,74 @@ export default function CourseLibrary({ userId, onBusyChange, openRecord }) {
               </button>
             </li>)}
           </ul>}
-        </> : !type ? <p className="text-sm text-gray-600 dark:text-gray-400">
-          {year ? 'Select a resource type to view its documents.' : 'Select a folder to browse documents.'}
-        </p> : <>
-          <header className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="flex items-center gap-2 font-medium"><FolderIcon open /> {type.name}
-              <span className="text-xs font-normal text-gray-600 dark:text-gray-400">({documents.length})</span></h3>
-          </header>
-          {!documents.length && <div className="rounded-md border border-dashed border-gray-300 p-4 text-sm dark:border-gray-700">
-            <p>No documents in this resource type.</p>
-          </div>}
-          {!!documents.length && <ul className="divide-y divide-gray-200 dark:divide-gray-700">
-            {documents.map(doc => <li key={doc.id} className="flex items-start gap-3 py-3 text-sm">
-              <PdfIcon className="mt-0.5 size-5" />
-              <div className="min-w-0 flex-1 space-y-1">
-                <p className="wrap-anywhere font-medium">{doc.title}{doc.archived_at && ' (archived)'}</p>
-                <p className="wrap-anywhere text-xs text-gray-600 dark:text-gray-400">
-                  {[formatBytes(doc.expected_bytes), sourceKinds[doc.source_kind]].filter(Boolean).join(' · ')}
-                </p>
-                <div className="flex flex-wrap gap-x-3 gap-y-1">
-                  {doc.state === 'ready' ? <>
-                    <LibraryPdfActions files={files} doc={doc} autoView={autoViewId === doc.id} />
-                    <button type="button" className="underline" disabled={busy} onClick={() => showDocEditor(doc)}>Manage document</button>
-                    <button type="button" className="text-red-700 underline dark:text-red-300" disabled={busy}
-                      onClick={() => void removeDocument(doc)}>Delete document</button>
-                  </> : <>
-                    <span>{doc.state === 'deleting' ? 'Deletion pending' : 'Upload pending'}</span>
-                    {doc.state === 'pending' && <button type="button" className="underline" disabled={busy}
-                      onClick={() => run(signal => files.recover(doc.file_id, signal))}>Check upload</button>}
-                    {doc.state === 'pending' && <label className="cursor-pointer underline">Choose original PDF
-                      <input type="file" className="sr-only" accept="application/pdf,.pdf" disabled={busy} aria-label={`Resume ${doc.title}`}
-                        onChange={event => {
-                          const file = event.target.files[0];
-                          event.target.value = '';
-                          if (!file) return;
-                          void run(async signal => {
-                            if (file.name !== doc.original_filename || file.size !== doc.expected_bytes) throw new Error('Choose the original PDF for this upload.');
-                            try { await uploadPdf(doc.file_id, file, signal); } finally { setProgress(''); }
-                          });
-                        }} /></label>}
-                    <button type="button" className="underline" disabled={busy} onClick={() => void removeDocument(doc)}>
-                      {doc.state === 'deleting' ? 'Retry deletion' : 'Cancel upload'}</button>
-                  </>}
-                </div>
+        </> : !year ? <p className="text-sm text-gray-600 dark:text-gray-400">Select a folder to browse documents.</p>
+          : !course ? <p className="text-sm text-gray-600 dark:text-gray-400">Select a course to view its contents.</p>
+            : !type ? <>
+              <header className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="flex items-center gap-2 font-medium"><FolderIcon open /> {course.name}</h3>
+              </header>
+              <div role="tablist" aria-label="Course contents" className="flex flex-wrap gap-2 text-sm">
+                <button type="button" role="tab" id="course-documents-tab" aria-selected={courseTab === 'documents'}
+                  aria-controls="course-documents" onClick={() => setCourseTab('documents')}
+                  className={`rounded-md border px-3 py-1.5 ${courseTab === 'documents'
+                    ? 'border-blue-200 bg-blue-50 font-medium dark:border-gray-600 dark:bg-gray-700'
+                    : 'border-gray-200 dark:border-gray-700'}`}>
+                  Documents ({courseDocuments.length})
+                </button>
+                <button type="button" role="tab" id="course-related-tab" aria-selected={courseTab === 'related'}
+                  aria-controls="course-related" onClick={() => setCourseTab('related')}
+                  className={`rounded-md border px-3 py-1.5 ${courseTab === 'related'
+                    ? 'border-blue-200 bg-blue-50 font-medium dark:border-gray-600 dark:bg-gray-700'
+                    : 'border-gray-200 dark:border-gray-700'}`}>
+                  Related Mistakes ({relatedForCourse.loading ? '…' : relatedForCourse.rows.length})
+                </button>
               </div>
-            </li>)}
-          </ul>}
-        </>}
+              {courseTab === 'documents'
+                ? <div role="tabpanel" id="course-documents" aria-labelledby="course-documents-tab" className="space-y-2">
+                  {!courseDocuments.length && <div className="rounded-md border border-dashed border-gray-300 p-4 text-sm dark:border-gray-700">
+                    <p>No documents yet. Add your first course resource.</p>
+                    {!catalog.types.some(item => item.course_id === course.id) &&
+                      <p className="mt-1 text-xs text-gray-600 dark:text-gray-400">Create a resource type in this course, then add a PDF.</p>}
+                  </div>}
+                  {!!courseDocuments.length && <ul className="divide-y divide-gray-200 dark:divide-gray-700">
+                    {courseDocuments.map(doc => documentRow(doc, true))}
+                  </ul>}
+                </div>
+                : <div role="tabpanel" id="course-related" aria-labelledby="course-related-tab" className="space-y-2">
+                  {relatedForCourse.error ? <p role="alert">Couldn’t load related mistakes.{' '}
+                    <button type="button" className="underline" onClick={() => setRelatedRetry(value => value + 1)}>Retry</button>
+                  </p> : relatedForCourse.loading ? <p role="status">Loading related mistakes…</p>
+                    : !relatedForCourse.rows.length ? <p className="text-sm">No related mistakes in this course.</p>
+                      : <ul aria-label="Related mistakes" className="divide-y divide-gray-200 dark:divide-gray-700">
+                        {relatedForCourse.rows.map(record => <li key={record.id} className="flex flex-wrap items-start justify-between gap-2 py-2 text-sm">
+                          <div className="min-w-0">
+                            <p className="wrap-anywhere font-medium">{recordLabel(record)}</p>
+                            <p className="text-xs text-gray-600 dark:text-gray-400">
+                              {record.archived_at ? 'archived' : record.workflow} · {new Date(record.captured_at).toLocaleDateString()}
+                            </p>
+                          </div>
+                          {openRecord && <button type="button" className="underline" onClick={() => openRecord(record.id)}>Open mistake</button>}
+                        </li>)}
+                      </ul>}
+                </div>}
+            </> : <>
+              <header className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="flex items-center gap-2 font-medium"><FolderIcon open /> {type.name}
+                  <span className="text-xs font-normal text-gray-600 dark:text-gray-400">({documents.length})</span></h3>
+              </header>
+              {!documents.length && <div className="rounded-md border border-dashed border-gray-300 p-4 text-sm dark:border-gray-700">
+                <p>No documents in this resource type.</p>
+              </div>}
+              {!!documents.length && <ul className="divide-y divide-gray-200 dark:divide-gray-700">
+                {documents.map(doc => documentRow(doc))}
+              </ul>}
+            </>}
       </section>
     </div>
 
-    {editorVisible && type && <DocumentForm key={`document/${docEditor.doc?.id ?? `new/${type.id}`}`} catalog={catalog} initialFolder={type.id}
-      document={docEditor.doc} busy={busy} save={saveDocument} close={() => setDocEditor(null)} />}
-    {editorVisible && docEditor.doc && <LinkedMistakes key={`links/${docEditor.doc.id}`} api={api} doc={docEditor.doc} blocked={busy}
-      canLink={!docEditor.doc.archived_at && !!selectedDocType && activeType(catalog, selectedDocType)} run={run} openRecord={openRecord} />}
+    {editorVisible && editorFolder && <DocumentForm key={`document/${editorDocument?.id ?? `new/${editorFolder}`}`} catalog={catalog} initialFolder={editorFolder}
+      document={editorDocument} busy={busy} save={saveDocument} close={() => setDocEditor(null)} />}
+    {editorVisible && editorDocument && <LinkedMistakes key={`links/${editorDocument.id}`} api={api} doc={editorDocument} blocked={busy}
+      canLink={!editorDocument.archived_at && !!selectedDocType && activeType(catalog, selectedDocType)} run={run} openRecord={openRecord} />}
   </section>;
 }

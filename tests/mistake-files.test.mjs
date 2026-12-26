@@ -603,6 +603,122 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     assert.deepEqual(await sql('select id from mb_documents where id = $1', [doc]), []);
     assert.equal((await sql('select id from mb_records where id in ($1,$2)', [first, second])).length, 2);
   });
+
+  await t.test('academic context reuses Course Library categories and maps legacy subjects safely', async () => {
+    await db.exec('reset role');
+    const [legacyOwner, legacyOther, legacyYear, legacyCourse, legacySubject, unmappedSubject,
+      recordCourseOnly, recordMapped, recordUnmapped] = Array.from({ length: 9 }, () => randomUUID());
+    await sql('insert into auth.users values ($1), ($2)', [legacyOwner, legacyOther]);
+    await sql("insert into public.mb_years (id, user_id, name) values ($1, $2, 'Legacy Year')", [legacyYear, legacyOwner]);
+    await sql("insert into public.mb_courses (id, user_id, year_id, name) values ($1, $2, $3, 'Control')",
+      [legacyCourse, legacyOwner, legacyYear]);
+    await sql("insert into public.mb_subjects (id, user_id, name) values ($1, $2, 'Control'), ($3, $2, 'Unmapped')",
+      [legacySubject, legacyOwner, unmappedSubject]);
+    await sql(`insert into public.mb_records (id, user_id, captured_text, published_at, course_id)
+      values ($1, $2, 'Course only', now(), $3)`, [recordCourseOnly, legacyOwner, legacyCourse]);
+    await sql(`insert into public.mb_records (id, user_id, captured_text, published_at, subject_id)
+      values ($1, $2, 'Subject maps', now(), $3), ($4, $2, 'Subject unmapped', now(), $5)`,
+    [recordMapped, legacyOwner, legacySubject, recordUnmapped, unmappedSubject]);
+
+    await db.exec(await readFile(new URL('202612260009_mistake_book_academic_context.sql', migrations), 'utf8'));
+    const legacy = Object.fromEntries((await sql(`select captured_text, course_id, academic_year_id, subject_id
+      from public.mb_records where user_id = $1`, [legacyOwner])).map(row => [row.captured_text, row]));
+    assert.equal(legacy['Course only'].academic_year_id, legacyYear);
+    assert.equal(legacy['Subject maps'].course_id, legacyCourse);
+    assert.equal(legacy['Subject maps'].academic_year_id, legacyYear);
+    assert.equal(legacy['Subject maps'].subject_id, legacySubject);
+    assert.equal(legacy['Subject unmapped'].course_id, null);
+    assert.equal(legacy['Subject unmapped'].academic_year_id, null);
+    assert.equal(legacy['Subject unmapped'].subject_id, unmappedSubject);
+
+    const [owner, other, first, second, third, fourth, yearIB, courseControl, typeA, typeB] =
+      Array.from({ length: 10 }, () => randomUUID());
+    await sql('insert into auth.users values ($1), ($2)', [owner, other]);
+    await as(owner);
+    await sql("select mb_save_library_folder('year',$1,null,'IB',null,false)", [yearIB]);
+    await sql("select mb_save_library_folder('course',$1,$2,'Control',null,false)", [courseControl, yearIB]);
+    await sql("select mb_save_library_folder('type',$1,$2,'Handouts',null,false)", [typeA, courseControl]);
+    await sql("select mb_save_library_folder('type',$1,$2,'Past papers',null,false)", [typeB, courseControl]);
+    await sql("select mb_create_record($1,'First'), mb_create_record($2,'Second'), mb_create_record($3,'Third'), mb_create_record($4,'Fourth')",
+      [first, second, third, fourth]);
+    const save = async (id, revision, yearId, yearName, courseId, courseName) =>
+      (await sql('select * from mb_save_record_academic_context($1,$2,$3,$4,$5,$6)',
+        [id, revision, yearId, yearName, courseId, courseName]))[0];
+    const options = async () => (await sql('select mb_academic_context_options() as result'))[0].result;
+    const courseRecords = async id => (await sql('select mb_course_records($1) as result', [id]))[0].result;
+    const countYears = async () => (await sql('select count(*)::int as n from mb_years where user_id = $1', [owner]))[0].n;
+    const countCourses = async () => (await sql('select count(*)::int as n from mb_courses where user_id = $1', [owner]))[0].n;
+
+    const reused = await save(first, 1, yearIB, null, courseControl, null);
+    assert.equal(reused.academic_year_id, yearIB);
+    assert.equal(reused.course_id, courseControl);
+    assert.equal(reused.revision, 2);
+    const trimmed = await save(second, 1, null, '  ib  ', null, ' CONTROL ');
+    assert.equal(trimmed.academic_year_id, yearIB);
+    assert.equal(trimmed.course_id, courseControl);
+    assert.equal(await countYears(), 1);
+    assert.equal(await countCourses(), 1);
+
+    const createdCourse = await save(third, 1, yearIB, null, null, ' Embedded Systems ');
+    assert.equal(createdCourse.academic_year_id, yearIB);
+    assert.ok(createdCourse.course_id);
+    const [{ name: embeddedName }] = await sql('select name from mb_courses where id = $1', [createdCourse.course_id]);
+    assert.equal(embeddedName, 'Embedded Systems');
+    const copiedTypes = await sql('select name from mb_resource_types where user_id = $1 and course_id = $2 order by name',
+      [owner, createdCourse.course_id]);
+    assert.deepEqual(copiedTypes.map(row => row.name), ['Handouts', 'Past papers']);
+    const createdAgain = await save(third, createdCourse.revision, yearIB, null, null, 'embedded systems');
+    assert.equal(createdAgain.course_id, createdCourse.course_id);
+    assert.equal(await countCourses(), 2);
+
+    const createdHierarchy = await save(fourth, 1, null, ' Part II ', null, ' Advanced Robotics ');
+    const [{ name: partName }] = await sql('select name from mb_years where id = $1', [createdHierarchy.academic_year_id]);
+    const [{ name: roboticsName }] = await sql('select name from mb_courses where id = $1', [createdHierarchy.course_id]);
+    assert.equal(partName, 'Part II');
+    assert.equal(roboticsName, 'Advanced Robotics');
+    assert.notEqual(createdHierarchy.academic_year_id, yearIB);
+    assert.equal((await sql('select count(*)::int as n from mb_resource_types where user_id = $1 and course_id = $2',
+      [owner, createdHierarchy.course_id]))[0].n, 2);
+    const hierarchyAgain = await save(fourth, createdHierarchy.revision, null, 'part ii', null, 'advanced robotics');
+    assert.equal(hierarchyAgain.academic_year_id, createdHierarchy.academic_year_id);
+    assert.equal(hierarchyAgain.course_id, createdHierarchy.course_id);
+    assert.equal(await countYears(), 2);
+    assert.equal(await countCourses(), 3);
+
+    const yearOnly = await save(first, reused.revision, yearIB, null, null, null);
+    assert.equal(yearOnly.academic_year_id, yearIB);
+    assert.equal(yearOnly.course_id, null);
+    assert.equal(yearOnly.revision, 3);
+    await assert.rejects(save(fourth, hierarchyAgain.revision, yearIB, null, createdHierarchy.course_id, null),
+      { code: '22023' });
+    await assert.rejects(save(fourth, 1, null, 'Ghost Year', null, 'Ghost Course'), { code: 'P0001' });
+    assert.equal((await sql("select count(*)::int as n from mb_years where user_id = $1 and lower(name) = 'ghost year'", [owner]))[0].n, 0);
+    assert.equal((await sql("select count(*)::int as n from mb_courses where user_id = $1 and lower(name) = 'ghost course'", [owner]))[0].n, 0);
+    assert.equal((await sql('select count(*)::int as n from mb_record_documents where user_id = $1', [owner]))[0].n, 0);
+
+    const listed = await courseRecords(createdCourse.course_id);
+    assert.deepEqual(listed.map(row => row.id), [third]);
+    const loadedOptions = await options();
+    assert.ok(loadedOptions.years.some(row => row.id === createdHierarchy.academic_year_id));
+    assert.ok(loadedOptions.courses.some(row => row.id === createdCourse.course_id));
+
+    await as(other);
+    assert.deepEqual(await options(), { years: [], courses: [] });
+    assert.deepEqual(await courseRecords(createdCourse.course_id), []);
+    await assert.rejects(save(third, createdAgain.revision, yearIB, null, null, null), { code: 'P0001' });
+    const otherRecord = randomUUID();
+    await sql("select mb_create_record($1,'Other record')", [otherRecord]);
+    await assert.rejects(save(otherRecord, 1, yearIB, null, null, null), { code: 'P0002' });
+    const otherHierarchy = await save(otherRecord, 1, null, 'Other year', null, 'Other course');
+    assert.notEqual(otherHierarchy.academic_year_id, yearIB);
+    assert.notEqual(otherHierarchy.course_id, createdCourse.course_id);
+    assert.ok((await options()).years.some(row => row.id === otherHierarchy.academic_year_id));
+    await as(owner);
+    assert.ok(!(await options()).years.some(row => row.id === otherHierarchy.academic_year_id));
+    await as(null);
+    await assert.rejects(options(), { code: '42501' });
+    await assert.rejects(courseRecords(createdCourse.course_id), { code: '42501' });
+  });
 });
 
 test('attachment validation applies the image and PDF limits before upload', () => {
