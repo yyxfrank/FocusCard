@@ -208,9 +208,9 @@ function OccurrenceEditor({ editor, recordRevision, patterns, catalog, courseId,
             if (event.target.value === 'new' && !title) setTitle(draft.wrong_step.trim().slice(0, 180));
           }}>
             <option value="">Choose a Pattern to confirm</option>
-            <option value="new">Create a Global Provisional Pattern</option>
+            <option value="new">Create Pattern</option>
             {patterns.filter(existing => !existing.retired_at).map(existing => <option key={existing.id} value={existing.id}>
-              {existing.title} · {existing.scope === 'domain' ? existing.subject : 'Global'}
+              {existing.title}
             </option>)}
           </select></div>
           {pattern === 'new' && <label className="block">Pattern title<input className={control} maxLength={180}

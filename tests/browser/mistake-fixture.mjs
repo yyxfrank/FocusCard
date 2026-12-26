@@ -202,16 +202,12 @@ function execute(tx, { pathname, searchParams: params }, body) {
     case '/rest/v1/rpc/mb_pattern_catalog':
       return tx.query('select mb_pattern_catalog() as scalar_result');
     case '/rest/v1/rpc/mb_save_pattern':
-      return tx.query('select * from mb_save_pattern($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)', [
-        body.p_id, body.p_expected_revision, body.p_title, body.p_scope, body.p_subject_id, body.p_subject_name,
-        body.p_topic_id, body.p_shared_cause, body.p_rule, body.p_retired,
+      return tx.query('select * from mb_save_pattern($1,$2,$3,$4,$5,$6)', [
+        body.p_id, body.p_expected_revision, body.p_title, body.p_shared_cause, body.p_rule, body.p_retired,
       ]);
-    case '/rest/v1/rpc/mb_set_pattern_link':
-      return tx.query('select mb_set_pattern_link($1,$2,$3,$4) as scalar_result',
-        [body.p_global, body.p_domain, body.p_linked, body.p_explanation]);
     case '/rest/v1/rpc/mb_search_pattern_evidence':
-      return tx.query('select mb_search_pattern_evidence($1,$2,$3,$4,$5) as scalar_result',
-        [body.p_pattern, body.p_group, JSON.stringify(body.p_filters), body.p_before, body.p_before_id]);
+      return tx.query('select mb_search_pattern_evidence($1,$2,$3,$4) as scalar_result',
+        [body.p_pattern, JSON.stringify(body.p_filters), body.p_before, body.p_before_id]);
     case '/rest/v1/rpc/mb_write_occurrence':
       return tx.query('select mb_write_occurrence($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) as scalar_result', [
         body.p_record_id, body.p_record_revision, body.p_occurrence_id, body.p_occurrence_revision, body.p_request_id,

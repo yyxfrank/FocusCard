@@ -198,7 +198,7 @@ export function createMistakeRecordsApi(client, userId) {
 
     async patternCatalog(signal) {
       const { data } = await run(client.rpc('mb_pattern_catalog').abortSignal(withTimeout(signal)), signal);
-      if (!['patterns', 'links', 'subjects', 'topics', 'courses'].every(key => Array.isArray(data?.[key]))) {
+      if (!['patterns', 'years', 'courses'].every(key => Array.isArray(data?.[key]))) {
         throw new Error('Invalid Pattern catalog');
       }
       return data;
@@ -206,10 +206,9 @@ export function createMistakeRecordsApi(client, userId) {
 
     async savePattern(id, revision, draft, signal) {
       const query = client.rpc('mb_save_pattern', {
-        p_id: id, p_expected_revision: revision ?? null, p_title: draft.title, p_scope: draft.scope,
-        p_subject_id: draft.subject_id || null, p_subject_name: draft.subject_name || null,
-        p_topic_id: draft.topic_id || null, p_shared_cause: draft.shared_cause || null,
-        p_rule: draft.rule || null, p_retired: Boolean(draft.retired_at),
+        p_id: id, p_expected_revision: revision ?? null, p_title: draft.title,
+        p_shared_cause: draft.shared_cause || null, p_rule: draft.rule || null,
+        p_retired: Boolean(draft.retired_at),
       }).abortSignal(withTimeout(signal)).single();
       const { data } = await run(query, signal);
       if (data?.id !== id || data.user_id !== userId || !Number.isInteger(data.revision)) {
@@ -218,21 +217,14 @@ export function createMistakeRecordsApi(client, userId) {
       return data;
     },
 
-    async setPatternLink(global, domain, linked, explanation, signal) {
-      const query = client.rpc('mb_set_pattern_link', {
-        p_global: global, p_domain: domain, p_linked: linked, p_explanation: explanation || null,
-      }).abortSignal(withTimeout(signal));
-      const { data } = await run(query, signal);
-      if (data !== linked) throw new Error('Unconfirmed Pattern link change');
-    },
-
-    async searchPatternEvidence(pattern, group, filters, cursor, signal) {
+    async searchPatternEvidence(pattern, filters, cursor, signal) {
       const query = client.rpc('mb_search_pattern_evidence', {
-        p_pattern: pattern, p_group: group, p_filters: filters,
+        p_pattern: pattern, p_filters: filters,
         p_before: cursor?.observed_at ?? null, p_before_id: cursor?.id ?? null,
       }).abortSignal(withTimeout(signal));
       const { data } = await run(query, signal);
-      if (!Array.isArray(data?.rows) || !Number.isSafeInteger(data.count) || typeof data.hasMore !== 'boolean'
+      if (!Array.isArray(data?.rows) || !Number.isSafeInteger(data.count) || !Number.isSafeInteger(data.total)
+        || typeof data.hasMore !== 'boolean'
         || data.rows.some(row => row.user_id !== userId)) throw new Error('Invalid Pattern evidence');
       return data;
     },
