@@ -96,11 +96,11 @@ After every task, report:
                           classification, archive 
                           and search              
 
-  2\. Files and Course    Private files, image    In progress
+  2\. Files and Course    Private files, image    Done
   Library                 capture, PDFs and       
                           source links            
 
-  3\. Error Intelligence  Occurrences, Patterns,  Not started
+  3\. Error Intelligence  Occurrences, Patterns,  In progress
                           confirmed links and     
                           evidence search         
 
@@ -794,7 +794,10 @@ node --test --test-concurrency=1 tests/browser/mistake-course-library.mjs
 
 ### S2.3.2 --- MistakeBook Academic Context and Course Library integration
 
-**Status: AWAITING USER VERIFICATION**
+**Status: DONE**
+
+The user confirmed Slice 2 acceptance. Academic Context and its batch
+follow-up are committed in `7efd35e` and `a90cf7e`.
 
 **Implementation.** MistakeBook Record Detail now has a separate
 Academic Context section with optional Academic Year and Course selectors
@@ -834,8 +837,8 @@ clear Academic Year and Course for up to 50 selected records. A year
 change keeps courses that belong to the selected year and clears other
 courses unless a replacement course is chosen. Clearing only the course
 keeps each record's year. The batch returns results per record and skips
-stale revisions. Batch classification shows the same Type and Initial
-error type help as Record Detail. Apply
+stale revisions. Batch classification shows the same Type help as Record
+Detail. Apply
 `202612260010_mistake_book_batch_academic_context.sql` after `202612260009`.
 `node --test tests/mistake-files.test.mjs` passed 20 tests. Three focused
 Edge tests passed for batch academic context, record organization, and
@@ -872,7 +875,7 @@ node --test --test-concurrency=1 --test-name-pattern 'organize and recover|Archi
 
 ### S2.4 --- Slice 2 integration and Storage acceptance gate
 
-**Status: NOT STARTED**
+**Status: DONE**
 
 Manually verify image capture, preview/download and PDF source linking.
 Run only tests for changed file/security logic, plus lint/build.
@@ -894,7 +897,60 @@ behaviour.
 
 ### S3.1 --- Structured diagnosis and confirmed occurrences
 
-**Status: NOT STARTED**
+**Status: AWAITING USER VERIFICATION**
+
+**Implementation.** Record Detail saves multiple incomplete occurrence
+drafts, supports Course Library citations with page, question and note
+locators, and confirms each complete diagnosis against exactly one
+new or existing primary Pattern. Reanalysis preserves the accepted
+diagnosis until a correction is confirmed. Corrections and voids require
+a reason and keep history. Finish requires a record type, at least one
+live confirmed occurrence and resolved drafts. References protect
+source PDFs used in current or previously confirmed diagnoses.
+
+Error category is stored per occurrence. Its help explains the six
+categories, and Rule trigger, Rule action, and Rule verification each have
+an explanation with an example. All Records and Archive match categories
+on saved drafts and confirmed occurrences that have not been voided.
+Each record appears at most once. The migration drops the former
+record-level error type column and its stored values.
+
+Apply these migrations in order.
+
+1. `202612260011_mistake_book_occurrences.sql`
+2. `202612260012_mistake_book_occurrence_commands.sql`
+3. `202612260013_mistake_book_occurrence_categories.sql`
+
+Pattern relationship, recurrence display, and primary membership
+reassignment remain scheduled under S3.2 and S3.3.
+
+**Local verification.** `node --test tests/mistake-database.test.mjs tests/mistake-files.test.mjs`
+passed 42 tests. Web lint, build and `git diff --check` passed. Vite
+reported its large-chunk warning. The focused Edge runs passed for
+structured diagnosis, organization, batch selection, Archive filters,
+attachments, and the folder explorer. The structured diagnosis path
+passed at 414 pixels, including opening the four help dialogs with the
+keyboard and searching All Records by confirmed category. The full Record
+Detail suite still reports the existing duplicate-key console warning.
+
+```powershell
+npm.cmd --prefix focuscards-web run lint
+npm.cmd --prefix focuscards-web run build
+$env:NODE_PATH = Join-Path $env:USERPROFILE '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules'
+$env:BROWSER_CHANNEL = 'msedge'
+$env:FOCUSCARDS_TEST_SCREENSHOTS = '0'
+$env:FOCUSCARD_ATTACHMENT_SCREENSHOTS = '0'
+node --test --test-concurrency=1 --test-name-pattern '^(structured diagnosis|organize and recover|batch selection|Archive date|record attachments upload|folder explorer)' tests/browser/mistake-detail.mjs tests/browser/mistake-course-library.mjs
+```
+
+**User verification.** After applying the migrations, open a saved
+mistake, classify its type, and save two distinct occurrence drafts.
+Check the Error category and rule help, then confirm one draft with a new
+Pattern and a PDF locator. Correct it with a reason and check its history.
+Confirm or discard the other occurrence before finishing. Check the Error
+categories filter in All Records and Archive. Hosted Supabase and the
+target migrations still await manual verification. The user's commit is
+pending.
 
 **Goal:** Turn a captured record into one or more distinct, reviewable
 Error Occurrences.

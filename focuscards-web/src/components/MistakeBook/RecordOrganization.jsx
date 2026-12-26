@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import ClassificationHelp from './ClassificationHelp.jsx';
 import FilterPicker from './FilterPicker.jsx';
-import { initialErrorTypes, recordTypes } from './classificationOptions.js';
+import { errorCategories, recordTypes } from './classificationOptions.js';
 
 const input = 'block w-full mt-1 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 px-2 py-1.5';
 const primary = 'rounded-md bg-blue-600 px-3 py-2 text-white disabled:opacity-50';
@@ -19,7 +19,7 @@ export function RecordSearch({ filters, onApply, disabled }) {
   const [start, setStart] = useState(filters.start ?? '');
   const [end, setEnd] = useState(filters.end ?? '');
   const [expanded, setExpanded] = useState(() => Boolean(filters.start || filters.end
-    || ['kinds', 'errorTypes', 'tags'].some(key => filters[key]?.length)));
+    || ['kinds', 'categories', 'tags'].some(key => filters[key]?.length)));
 
   function apply(event) {
     event.preventDefault();
@@ -49,7 +49,7 @@ export function RecordSearch({ filters, onApply, disabled }) {
   }
 
   const groups = [
-    ['kinds', 'Types', recordTypes], ['errorTypes', 'Initial error types', initialErrorTypes],
+    ['kinds', 'Types', recordTypes], ['categories', 'Error categories', errorCategories],
   ];
   const filterCount = groups.filter(([key]) => filters[key]?.length).length
     + Number(Boolean(filters.start || filters.end)) + Number(Boolean(filters.tags?.length));
@@ -57,7 +57,7 @@ export function RecordSearch({ filters, onApply, disabled }) {
     <fieldset disabled={disabled} className="min-w-0">
       <div className="flex flex-wrap items-end gap-2">
         <label className="min-w-40 flex-1">Search records
-          <input className={input} name="text" type="search" maxLength={300} defaultValue={filters.text} placeholder="Text, type or tag" />
+          <input className={input} name="text" type="search" maxLength={300} defaultValue={filters.text} placeholder="Text, type, category or tag" />
         </label>
         <button className={primary}>Search</button>
         <button type="button" className="p-2 underline" onClick={reset}>Clear search</button>

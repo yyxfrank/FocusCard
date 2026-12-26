@@ -1,13 +1,13 @@
 import { useEffect, useId, useState } from 'react';
 import ClassificationHelp from './ClassificationHelp.jsx';
-import { initialErrorTypes, recordTypes } from './classificationOptions.js';
+import { recordTypes } from './classificationOptions.js';
 
 const control = 'block w-full min-w-0 mt-1 p-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900';
 const secondary = 'rounded-md px-3 py-2 border border-gray-300 dark:border-gray-600 disabled:opacity-50';
 const own = (object, key) => Object.hasOwn(object, key);
 const optionValue = value => 'set:' + value;
 const fields = [
-  ['kind', 'Type'], ['initial_error_type', 'Initial error type'], ['tags', 'Tags'],
+  ['kind', 'Type'], ['tags', 'Tags'],
 ];
 
 function ChangeSelect({ label, value, options, onChange, help, current, canAdd, tagCount, onUndo }) {
@@ -55,7 +55,6 @@ export default function RecordClassification({ api, record, batchCount, changes,
 
   const options = {
     kind: recordTypes,
-    initial_error_type: initialErrorTypes,
     tags: [...new Set([...tags, ...editableTags])].map(tag => ({ id: tag, name: tag })),
   };
 
@@ -115,9 +114,7 @@ export default function RecordClassification({ api, record, batchCount, changes,
             } : null}
             canAdd={key === 'tags'}
             tagCount={key === 'tags' && own(changes, 'tags') ? editableTags.length : 0}
-            help={key === 'kind' ? <ClassificationHelp label="Type" options={recordTypes} />
-              : key === 'initial_error_type' ? <ClassificationHelp label="Initial error type" options={initialErrorTypes}
-                intro="Your preliminary assessment. Leave the value unchanged if you are unsure." /> : null} />
+            help={key === 'kind' ? <ClassificationHelp label="Type" options={recordTypes} /> : null} />
           {addition?.key === key && <div className="mt-2">
             <label>Tag name
               <input className={control} autoFocus value={addition.name}

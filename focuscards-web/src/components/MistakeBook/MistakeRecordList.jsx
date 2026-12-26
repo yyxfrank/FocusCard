@@ -109,7 +109,7 @@ export default function MistakeRecordList({ title, view, api, filters, onSearch,
   const locked = busy || saving;
   const searchable = view !== 'inbox';
   const filtered = Boolean(filters.text || filters.from || filters.until
-    || [filters.kinds, filters.errorTypes, filters.tags].some(values => values?.length));
+    || [filters.kinds, filters.categories, filters.tags].some(values => values?.length));
   return (
     <section className="mt-4" aria-labelledby="mistake-list-title" aria-busy={loading}>
       <div className="flex items-center justify-between mb-3 text-sm">

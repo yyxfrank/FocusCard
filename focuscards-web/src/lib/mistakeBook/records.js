@@ -1,6 +1,6 @@
 const pageSize = 50;
 const fields = 'id,user_id,captured_text,captured_at,created_at,workflow,published_at,archived_at,revision,image_capture_number';
-const detailFields = fields + ',question_source,question_md,original_reasoning_md,corrected_solution_md,kind,initial_error_type,subject_id,topic_id,course_id,academic_year_id,tags';
+const detailFields = fields + ',question_source,question_md,original_reasoning_md,corrected_solution_md,kind,subject_id,topic_id,course_id,academic_year_id,tags';
 
 export function imageCaptureTitle(record) {
   return record.image_capture_number == null ? 'Image capture' : `Image capture (${record.image_capture_number})`;
@@ -107,7 +107,7 @@ export function createMistakeRecordsApi(client, userId) {
         p_archived: view === 'archive', p_text: filters.text ?? '',
         p_from: filters.from ?? null, p_until: filters.until ?? null,
         p_subjects: [], p_topics: [],
-        p_kinds: filters.kinds ?? [], p_error_types: filters.errorTypes ?? [], p_tags: filters.tags ?? [],
+        p_kinds: filters.kinds ?? [], p_categories: filters.categories ?? [], p_tags: filters.tags ?? [],
         p_before: cursor?.captured_at ?? null, p_before_id: cursor?.id ?? null,
       }).abortSignal(withTimeout(signal));
       const { data } = await run(query, signal);
@@ -177,10 +177,38 @@ export function createMistakeRecordsApi(client, userId) {
       }), record.id, signal);
     },
 
+    async diagnosis(id, signal) {
+      const query = client.rpc('mb_record_diagnosis', { p_record: id }).abortSignal(withTimeout(signal));
+      const { data } = await run(query, signal);
+      if (!Array.isArray(data?.occurrences) || !Array.isArray(data?.patterns) ||
+        data.occurrences.some(item => item.user_id !== userId || item.record_id !== id)) {
+        throw new Error('Invalid diagnosis response');
+      }
+      return data;
+    },
+
+    async writeOccurrence(record, draft, signal) {
+      const query = client.rpc('mb_write_occurrence', {
+        p_record_id: record.id, p_record_revision: draft.recordRevision,
+        p_occurrence_id: draft.id, p_occurrence_revision: draft.revision ?? null, p_request_id: draft.requestId,
+        p_action: draft.action, p_fields: draft.fields, p_sources: draft.sources,
+        p_pattern_id: draft.patternId || null, p_pattern_title: draft.patternTitle || null, p_reason: draft.reason || null,
+      }).abortSignal(withTimeout(signal));
+      const { data } = await run(query, signal);
+      if (data?.id !== record.id || data.user_id !== userId || !Number.isInteger(data.revision)) {
+        throw new Error('Invalid occurrence response');
+      }
+      return data;
+    },
+
+    finishRecord(record, signal) {
+      return readRecord(client.rpc('mb_finish_record', { p_id: record.id, p_revision: record.revision }), record.id, signal);
+    },
+
     classify(record, draft, signal) {
       return readRecord(client.rpc('mb_save_record_classification', {
         p_id: record.id, p_expected_revision: record.revision,
-        p_kind: draft.kind || null, p_initial_error_type: draft.initial_error_type || null,
+        p_kind: draft.kind || null,
         p_subject_id: record.subject_id ?? null, p_topic_id: record.topic_id ?? null,
         p_tags: draft.tags ?? [],
       }), record.id, signal);

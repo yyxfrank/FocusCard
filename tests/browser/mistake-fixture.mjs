@@ -197,6 +197,15 @@ export async function startApp(t, { enabled = true } = {}) {
 // persistence, workflow, idempotency and ownership checks under authenticated.
 function execute(tx, { pathname, searchParams: params }, body) {
   switch (pathname) {
+    case '/rest/v1/rpc/mb_record_diagnosis':
+      return tx.query('select mb_record_diagnosis($1) as scalar_result', [body.p_record]);
+    case '/rest/v1/rpc/mb_write_occurrence':
+      return tx.query('select mb_write_occurrence($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) as scalar_result', [
+        body.p_record_id, body.p_record_revision, body.p_occurrence_id, body.p_occurrence_revision, body.p_request_id,
+        body.p_action, JSON.stringify(body.p_fields), JSON.stringify(body.p_sources), body.p_pattern_id, body.p_pattern_title, body.p_reason,
+      ]);
+    case '/rest/v1/rpc/mb_finish_record':
+      return tx.query('select * from mb_finish_record($1,$2)', [body.p_id, body.p_revision]);
     case '/rest/v1/rpc/mb_library_catalog':
       return tx.query('select mb_library_catalog() as scalar_result');
     case '/rest/v1/rpc/mb_record_sources':
@@ -305,15 +314,16 @@ function execute(tx, { pathname, searchParams: params }, body) {
         body.p_question_md, body.p_original_reasoning_md, body.p_corrected_solution_md,
       ]);
     case '/rest/v1/rpc/mb_save_record_classification':
-      return tx.query('select * from mb_save_record_classification($1, $2, $3, $4, $5, $6, $7)', [
-        body.p_id, body.p_expected_revision, body.p_kind, body.p_initial_error_type,
+      return tx.query('select * from mb_save_record_classification($1, $2, $3, $4, $5, $6)', [
+        body.p_id, body.p_expected_revision, body.p_kind,
         body.p_subject_id, body.p_topic_id, body.p_tags,
       ]);
     case '/rest/v1/rpc/mb_search_records':
       assert.ok(Array.isArray(body.p_subjects) && Array.isArray(body.p_topics), 'Search RPC requires both legacy filter arguments');
+      assert.ok(Array.isArray(body.p_categories), 'Search RPC requires occurrence categories');
       return tx.query('select mb_search_records($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) as scalar_result', [
         body.p_archived, body.p_text, body.p_from, body.p_until, body.p_subjects,
-        body.p_topics, body.p_kinds, body.p_error_types, body.p_tags, body.p_before, body.p_before_id,
+        body.p_topics, body.p_kinds, body.p_categories, body.p_tags, body.p_before, body.p_before_id,
       ]);
     case '/rest/v1/rpc/mb_batch_classify_records':
       return tx.query('select mb_batch_classify_records($1,$2) as scalar_result',

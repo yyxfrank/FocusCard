@@ -17,14 +17,15 @@ export default function ClassificationHelp({ label, intro, options }) {
           <button type="button" autoFocus className="rounded-md px-2 py-1 underline"
             onClick={() => dialog.current.close()}>Close</button>
         </header>
-        <div className="overflow-y-auto px-4 py-4 sm:px-5" tabIndex={0} role="region" aria-label={`${label} options`}>
-          {intro && <p className="mb-3 text-gray-600 dark:text-gray-300">{intro}</p>}
-          <dl className="divide-y divide-gray-200 dark:divide-gray-700">
+        <div className="overflow-y-auto px-4 py-4 sm:px-5" tabIndex={0} role="region"
+          aria-label={options.length ? `${label} options` : `${label} explanation`}>
+          {intro && <p className="text-gray-600 dark:text-gray-300">{intro}</p>}
+          {options.length > 0 && <dl className={`divide-y divide-gray-200 dark:divide-gray-700${intro ? ' mt-3' : ''}`}>
             {options.map(({ id: key, name, definition }) => <div key={key} className="py-2 first:pt-0 last:pb-0">
               <dt className="font-medium">{name}</dt>
               <dd className="mt-1">{definition}</dd>
             </div>)}
-          </dl>
+          </dl>}
         </div>
       </div>
     </dialog>

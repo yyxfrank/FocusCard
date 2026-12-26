@@ -305,7 +305,6 @@ test('Mistake Book record detail', async t => {
     assert.equal(await questionSource.getAttribute('placeholder'), 'e.g. Structure EP1 · Q3');
     await questionSource.fill('Structure EP1 · Q3');
     await page.getByRole('combobox', { name: 'Type', exact: true }).selectOption({ label: 'Problem' });
-    await page.getByRole('combobox', { name: 'Initial error type', exact: true }).selectOption({ label: 'Calculation / Execution Error' });
     await page.getByLabel('Tags', { exact: true }).selectOption('add');
     await page.getByLabel('Tag name').fill(' SIGN ');
     await button(page, 'Add tag').click();
@@ -317,7 +316,6 @@ test('Mistake Book record detail', async t => {
     assert.equal(classified.workflow, 'inbox');
     assert.equal(classified.question_source, null);
     assert.equal(classified.kind, 'problem');
-    assert.equal(classified.initial_error_type, 'calculation_execution');
     assert.deepEqual(classified.tags, ['sign']);
     assert.equal(await questionSource.inputValue(), 'Structure EP1 · Q3');
     await button(page, 'Save draft').click();
@@ -418,15 +416,16 @@ test('Mistake Book record detail', async t => {
     await shot(bob, '06-other-account');
   });
 
-  await t.test('classification help is accessible and all eight types persist independently of historical fields', async () => {
+  await t.test('record type help is accessible and type persists independently of historical fields', async () => {
     const { rows: [legacy] } = await db.query(`insert into mb_records
       (id, user_id, captured_text, published_at, note, source_text, capture_reason)
       values (gen_random_uuid(), $1, 'Historical record', now(), 'Personal note', E'Quoted source\\nSecond line', 'guess')
       returning id`, [alice.user.id]);
     await page.getByRole('region', { name: 'All Records' }).getByRole('button', { name: 'Refresh All Records' }).click();
     await page.getByRole('button', { name: /Historical record/ }).click();
-    const initialType = page.getByRole('combobox', { name: 'Initial error type', exact: true });
-    assert.equal(await initialType.inputValue(), '');
+    const type = page.getByRole('combobox', { name: 'Type', exact: true });
+    assert.equal(await type.inputValue(), '');
+    assert.equal(await page.getByRole('combobox', { name: 'Initial error type', exact: true }).count(), 0);
     assert.equal(await questionSource.inputValue(), '');
     assert.equal(await page.getByLabel('Corrected solution').inputValue(), '');
     assert.equal(await page.getByText('Previous record fields', { exact: true }).count(), 0);
@@ -443,34 +442,12 @@ test('Mistake Book record detail', async t => {
     await typeDialog.waitFor({ state: 'hidden' });
     assert.equal(await typeHelp.evaluate(el => el === document.activeElement), true);
 
-    const typeOptions = [
-      ['Calculation / Execution Error', 'calculation_execution'],
-      ['Question Interpretation Error', 'question_interpretation'],
-      ['Formula / Principle Application Error', 'formula_application'],
-      ['Condition / Assumption Omission', 'condition_omission'],
-      ['Problem Setup / Modelling Error', 'problem_modelling'],
-      ['Conceptual Misunderstanding', 'conceptual_misunderstanding'],
-      ['Recall Failure', 'recall_failure'],
-      ['Guess / Unreliable Method', 'guess_unreliable_method'],
-    ];
-    await button(page, 'About Initial error type').click();
-    const errorDialog = page.getByRole('dialog', { name: 'Initial error type' });
-    assert.deepEqual(await errorDialog.locator('dt').allTextContents(), typeOptions.map(([name]) => name));
-    assert.equal(await errorDialog.locator('dd').count(), 8);
-    await page.keyboard.press('Tab');
-    assert.equal(await errorDialog.getByRole('region').evaluate(el => el === document.activeElement), true);
-    await page.keyboard.press('End');
-    await page.waitForFunction(() => document.activeElement.scrollTop > 0);
-    await shot(page, '10-error-help-scrolled');
-    await page.mouse.click(2, 2);
-    await errorDialog.waitFor({ state: 'hidden' });
-
-    for (const [label, code] of [...typeOptions, ['Clear', null]]) {
-      await initialType.selectOption({ label });
+    for (const [label, code] of [['Problem', 'problem'], ['Concept', 'concept'], ['Clear', null]]) {
+      await type.selectOption({ label });
       await button(page, 'Save classification').click();
       await page.getByText('Classification saved.', { exact: true }).waitFor();
       const { rows: [result] } = await db.query('select * from mb_records where id = $1', [legacy.id]);
-      assert.equal(result.initial_error_type, code);
+      assert.equal(result.kind, code);
       assert.equal(result.capture_reason, 'guess');
       assert.equal(result.workflow, 'inbox');
       assert.ok(await button(page, 'Finish').isDisabled());
@@ -485,18 +462,18 @@ test('Mistake Book record detail', async t => {
     assert.equal(await questionSource.inputValue(), 'Textbook Chapter 6');
     assert.equal(await page.getByLabel('Corrected solution').inputValue(), 'Apply equilibrium.\nSolve for the reaction.');
     assert.equal(await page.getByLabel('Original reasoning').inputValue(), '');
-    assert.equal(await initialType.inputValue(), '');
+    assert.equal(await type.inputValue(), '');
     const { rows: [result] } = await db.query('select * from mb_records where id = $1', [legacy.id]);
     assert.equal(result.note, 'Personal note');
     assert.equal(result.source_text, 'Quoted source\nSecond line');
     assert.equal(result.workflow, 'inbox');
     await button(page, 'Dark').click();
-    await button(page, 'About Initial error type').click();
-    assert.ok(await errorDialog.evaluate(el => el.getBoundingClientRect().width < innerWidth
+    await typeHelp.click();
+    assert.ok(await typeDialog.evaluate(el => el.getBoundingClientRect().width < innerWidth
       && el.getBoundingClientRect().height < innerHeight));
-    await shot(page, '11-error-help-mobile-dark');
-    await errorDialog.getByRole('button', { name: 'Close' }).click();
-    await errorDialog.waitFor({ state: 'hidden' });
+    await shot(page, '11-type-help-mobile-dark');
+    await typeDialog.getByRole('button', { name: 'Close' }).click();
+    await typeDialog.waitFor({ state: 'hidden' });
   });
 
   await t.test('returning to Flashcards preserves Markdown, code and math rendering', async () => {
@@ -663,6 +640,98 @@ test('organize and recover Mistake Book records', async t => {
   assert.equal(cleared.topic_id, topic);
 });
 
+test('structured diagnosis keeps stable occurrences through draft, confirmation, correction and void', async t => {
+  const { db, addAccount, openPage } = await startApp(t);
+  const owner = await addAccount('diagnosis_owner');
+  const { rows: [record] } = await db.query(`insert into mb_records (id, user_id, captured_text, published_at, kind)
+    values (gen_random_uuid(), $1, 'Original analysis question', now(), 'problem') returning id`, [owner.user.id]);
+  const page = await openPage('/?view=mistake-book', owner, { viewport: { width: 414, height: 860 } });
+  const records = page.getByRole('button', { name: /Original analysis question/ });
+  await records.click();
+  const section = page.getByRole('region', { name: 'Error Occurrences' });
+  const finish = button(section, 'Finish');
+  assert.ok(await finish.isDisabled());
+  await button(section, 'Add occurrence').click();
+  const draft = section.getByRole('form', { name: 'Occurrence draft' });
+  for (const [title, explanation] of [
+    ['Error category', /first wrong step or belief/], ['Rule trigger', /cue that should remind you/],
+    ['Rule action', /concrete step to take/], ['Rule verification', /check that the action worked/],
+  ]) {
+    const helpButton = button(draft, `About ${title}`);
+    await helpButton.press('Enter');
+    const help = page.getByRole('dialog', { name: title, exact: true });
+    await help.waitFor();
+    await help.getByText(explanation).waitFor();
+    if (title === 'Error category') {
+      assert.deepEqual(await help.locator('dt').allTextContents(), [
+        'Knowledge gap', 'Misunderstanding', 'Retrieval failure', 'Condition omission', 'Reasoning error', 'Execution error',
+      ]);
+    }
+    await page.keyboard.press('Escape');
+    await help.waitFor({ state: 'hidden' });
+    assert.ok(await helpButton.evaluate(el => el === document.activeElement));
+  }
+  await draft.getByLabel('First wrong step or belief').fill('Ignored the domain');
+  assert.ok(await page.evaluate(() => document.querySelector('main').scrollWidth <= innerWidth));
+  assert.ok(await button(draft, 'Confirm occurrence').isDisabled());
+  await button(draft, 'Save occurrence draft').click();
+  await section.getByText('Occurrence draft saved.', { exact: true }).waitFor();
+  const { rows: [first] } = await db.query('select id from mb_occurrences where record_id = $1', [record.id]);
+
+  await button(page, 'Back to Inbox').click();
+  await button(page, 'All Records').click();
+  await records.click();
+  await button(section, 'Edit occurrence draft').click();
+  assert.equal(await draft.getByLabel('First wrong step or belief').inputValue(), 'Ignored the domain');
+  for (const [label, value] of [
+    ['Evidence', 'The written attempt skips the condition'], ['Cause', 'Treated the condition as optional'],
+    ['Corrected reasoning', 'Check the domain before substituting'], ['Rule trigger', 'Before applying the rule'],
+    ['Rule action', 'Write the domain condition'], ['Rule verification', 'Check every input'],
+  ]) await draft.getByRole('textbox', { name: label, exact: true }).fill(value);
+  await draft.getByRole('combobox', { name: 'Error category', exact: true }).selectOption('condition_omission');
+  await draft.getByLabel('Primary Pattern', { exact: true }).selectOption('new');
+  await draft.getByLabel('Pattern title').fill('Missing domain check');
+  await button(draft, 'Confirm occurrence').click();
+  await section.getByText('Primary Pattern: Missing domain check', { exact: true }).waitFor();
+  const { rows: [confirmed] } = await db.query('select id, pattern_id from mb_occurrences where record_id = $1', [record.id]);
+  assert.equal(confirmed.id, first.id);
+
+  await button(section, 'Correct diagnosis').click();
+  const editor = section.getByRole('form', { name: 'Correct diagnosis' });
+  await editor.getByLabel('Cause', { exact: true }).fill('Used the wrong theorem');
+  assert.ok(await button(editor, 'Confirm correction').isDisabled());
+  await editor.getByLabel('Reason for correction').fill('Compared with the original worked example');
+  await button(editor, 'Confirm correction').click();
+  await section.getByText('Diagnosis corrected.', { exact: true }).waitFor();
+  await section.getByText('Diagnosis history', { exact: true }).click();
+  await section.getByText('Compared with the original worked example', { exact: true }).waitFor();
+  const { rows: [corrected] } = await db.query('select id, pattern_id, cause from mb_occurrences where record_id = $1', [record.id]);
+  assert.deepEqual(corrected, { ...confirmed, cause: 'Used the wrong theorem' });
+
+  page.once('dialog', dialog => dialog.accept());
+  await button(section, 'Add distinct occurrence').click();
+  await draft.getByLabel('First wrong step or belief').fill('A separate sign error');
+  await button(draft, 'Save occurrence draft').click();
+  await section.getByText('A separate sign error', { exact: true }).waitFor();
+  assert.ok(await finish.isDisabled());
+  await button(section, 'Discard draft').click();
+  const voidForm = section.getByRole('form', { name: 'Void occurrence' });
+  await voidForm.getByLabel('Reason for voiding').fill('This entry duplicates the original draft.');
+  await button(voidForm, 'Confirm void').click();
+  await finish.click();
+  await section.getByText('Diagnosis complete.', { exact: true }).waitFor();
+  assert.deepEqual((await db.query('select workflow, captured_text from mb_records where id = $1', [record.id])).rows,
+    [{ workflow: 'complete', captured_text: 'Original analysis question' }]);
+  assert.deepEqual((await db.query('select confirmed_at is not null as confirmed, voided_at is not null as voided from mb_occurrences where record_id = $1 order by created_at',
+    [record.id])).rows, [{ confirmed: true, voided: false }, { confirmed: false, voided: true }]);
+
+  await button(page, 'Back to All Records').click();
+  await page.getByRole('searchbox', { name: 'Search records' }).fill('condition omission');
+  await button(page, 'Search').click();
+  await page.getByRole('region', { name: 'All Records', exact: true }).and(page.locator('[aria-busy="false"]'))
+    .getByRole('button', { name: /Original analysis question/ }).waitFor();
+});
+
 test('batch selection edits academic context and opens classification help', async t => {
   const { db, addAccount, openPage } = await startApp(t);
   const owner = await addAccount('batch_academic');
@@ -679,12 +748,11 @@ test('batch selection edits academic context and opens classification help', asy
   await button(page, 'Select records').click();
   await selectTwo();
   const batch = page.getByRole('form', { name: 'Batch classification' });
-  for (const title of ['Type', 'Initial error type']) {
-    await button(batch, `About ${title}`).click();
-    const help = page.getByRole('dialog', { name: title, exact: true });
-    await help.waitFor();
-    await button(help, 'Close').click();
-  }
+  assert.equal(await batch.getByRole('combobox', { name: 'Initial error type', exact: true }).count(), 0);
+  await button(batch, 'About Type').click();
+  const help = page.getByRole('dialog', { name: 'Type', exact: true });
+  await help.waitFor();
+  await button(help, 'Close').click();
   await academic.getByLabel('Academic Year', { exact: true }).selectOption({ label: 'Add new academic year…' });
   await academic.getByLabel('New academic year name').fill('Year B');
   await academic.getByLabel('Course', { exact: true }).selectOption({ label: 'Add new course…' });
@@ -709,17 +777,21 @@ test('batch selection edits academic context and opens classification help', asy
 test('Archive date and multi-select filters use local dates and keep server results in sync', async t => {
   const { db, addAccount, openPage, shot } = await startApp(t);
   const account = await addAccount('archive_test');
-  async function insert(text, date, kind, reason, tags) {
-    await db.query(`insert into mb_records(id, user_id, captured_text, published_at, archived_at, captured_at,
-        observed_at, kind, initial_error_type, tags)
-      values (gen_random_uuid(), $1, $2, now(), now(), $3, '2025-01-01T12:00:00Z', $4, $5, $6)`,
-    [account.user.id, text, date, kind, reason, tags]);
+  async function insert(text, date, kind, category, tags) {
+    const { rows: [record] } = await db.query(`insert into mb_records(id, user_id, captured_text, published_at, archived_at, captured_at,
+        observed_at, kind, tags)
+      values (gen_random_uuid(), $1, $2, now(), now(), $3, '2025-01-01T12:00:00Z', $4, $5)
+      returning id`, [account.user.id, text, date, kind, tags]);
+    if (category) {
+      await db.query(`insert into mb_occurrences(id, user_id, record_id, observed_at, category)
+        values (gen_random_uuid(), $1, $2, now(), $3)`, [account.user.id, record.id, category]);
+    }
   }
   // The Pacific spring-forward day lasts 23 hours.
-  await insert('Before local midnight', '2026-03-08T07:59:59Z', 'concept', 'recall_failure', ['metals']);
-  await insert('At local midnight', '2026-03-08T08:00:00Z', 'problem', 'calculation_execution', ['algebra']);
-  await insert('Late on local end date', '2026-03-09T06:59:59.999999Z', 'concept', 'recall_failure', ['bending']);
-  await insert('At exclusive upper bound', '2026-03-09T07:00:00Z', 'concept', 'question_interpretation', ['algebra']);
+  await insert('Before local midnight', '2026-03-08T07:59:59Z', 'concept', 'retrieval_failure', ['metals']);
+  await insert('At local midnight', '2026-03-08T08:00:00Z', 'problem', 'execution_error', ['algebra']);
+  await insert('Late on local end date', '2026-03-09T06:59:59.999999Z', 'concept', 'retrieval_failure', ['bending']);
+  await insert('At exclusive upper bound', '2026-03-09T07:00:00Z', 'concept', 'misunderstanding', ['algebra']);
   await insert('Without a type', '2026-03-09T08:00:00Z', null, null, ['bending']);
   const page = await openPage('/?view=mistake-book', account, { timezoneId: 'America/Los_Angeles' });
   const archive = page.getByRole('region', { name: 'Archive', exact: true });
@@ -779,20 +851,20 @@ test('Archive date and multi-select filters use local dates and keep server resu
   await page.keyboard.press('Escape');
   await picker('Types').getByText(/2 selected/).waitFor();
 
-  await picker('Initial error types').click();
-  const errors = panel('Initial error types');
-  await errors.getByRole('checkbox', { name: 'Calculation / Execution Error' }).check();
+  await picker('Error categories').click();
+  const errors = panel('Error categories');
+  await errors.getByRole('checkbox', { name: 'Execution error' }).check();
   await count(1);
-  await errors.getByRole('checkbox', { name: 'Question Interpretation Error' }).check();
+  await errors.getByRole('checkbox', { name: 'Misunderstanding' }).check();
   await count(2);
-  await errors.getByRole('checkbox', { name: 'Calculation / Execution Error' }).uncheck();
+  await errors.getByRole('checkbox', { name: 'Execution error' }).uncheck();
   await count(1);
   await page.keyboard.press('Escape');
-  await button(page, 'Remove Question Interpretation Error from Initial error types').click();
+  await button(page, 'Remove Misunderstanding from Error categories').click();
   await count(4);
   await button(page, 'Remove Concept from Types').click();
   await count(1);
-  for (const group of ['Types', 'Initial error types']) {
+  for (const group of ['Types', 'Error categories']) {
     await picker(group).click();
     await panel(group).getByRole('checkbox').first().check();
     await panel(group).getByRole('button', { name: 'Clear all' }).click();

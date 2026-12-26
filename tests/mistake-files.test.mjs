@@ -765,6 +765,144 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     await as(null);
     await assert.rejects(batch([{ id: first, revision: 5 }], true, null, null, false, null, null), { code: '42501' });
   });
+
+  await t.test('occurrence drafts, confirmation, correction, citations and Finish are owner-scoped and retry-safe', async () => {
+    await db.exec('reset role');
+    for (const migration of ['202612260011_mistake_book_occurrences', '202612260012_mistake_book_occurrence_commands']) {
+      await db.exec(await readFile(new URL(`${migration}.sql`, migrations), 'utf8'));
+    }
+    const [owner, other, record, foreignRecord, first, second, year, course, folder, doc, file] =
+      Array.from({ length: 11 }, () => randomUUID());
+    await sql('insert into auth.users values ($1), ($2)', [owner, other]);
+    const fields = { wrong_step: 'Apply the rule before checking the domain', evidence: 'The written steps show the assumption',
+      cause: 'Treated the condition as optional', category: 'condition_omission', correction: 'Check the domain first',
+      rule_trigger: 'Before applying the rule', rule_action: 'Write the domain condition', rule_verification: 'Check every input' };
+    const write = (action, id, recordRevision, occurrenceRevision, options = {}) => sql(
+      'select mb_write_occurrence($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) as result',
+      [options.record ?? record, recordRevision, id, occurrenceRevision, options.request ?? randomUUID(), action,
+        JSON.stringify(options.fields ?? fields), JSON.stringify(options.sources ?? []), options.pattern ?? null, options.title ?? null, options.reason ?? null]);
+    const current = async () => (await sql('select mb_record_diagnosis($1) as result', [record]))[0].result;
+    const revision = async () => (await sql('select revision from mb_records where id = $1', [record]))[0].revision;
+    const finish = async () => sql('select workflow from mb_finish_record($1,$2)', [record, await revision()]);
+
+    await as(owner, 'object.upload');
+    await sql("select mb_create_record($1,'Original capture')", [record]);
+    await sql("select mb_save_record_classification($1,1,'problem',null,null,null,'{}')", [record]);
+    await sql("select mb_save_library_folder('year',$1,null,'Occurrence year',null,false)", [year]);
+    await sql("select mb_save_library_folder('course',$1,$2,'Course',null,false)", [course, year]);
+    await sql("select mb_save_library_folder('type',$1,$2,'References',null,false)", [folder, course]);
+    await sql("select mb_reserve_library_document($1,$2,$3,'Reference PDF','textbook','reference.pdf',20)", [doc, file, folder]);
+    const [{ object_key }] = await sql('select object_key from mb_files where id = $1', [file]);
+    await put(object_key, owner, { mimetype: 'application/pdf', size: 20 });
+    await command('finalize_file', file);
+    const draftRequest = randomUUID();
+    const draft = { request: draftRequest, fields: { wrong_step: fields.wrong_step } };
+    assert.equal((await write('draft', first, 2, null, draft))[0].result.workflow, 'analysing');
+    await write('draft', first, 2, null, draft);
+    assert.equal((await current()).occurrences.length, 1);
+    assert.equal((await current()).occurrences[0].confirmed_at, null);
+    assert.deepEqual((await current()).patterns, []);
+    await assert.rejects(finish(), /Finish requires/);
+    await assert.rejects(write('confirm', first, 3, 1, { title: 'An invalid Pattern', fields: draft.fields }), { code: '23514' });
+    assert.deepEqual((await current()).patterns, []);
+    await assert.rejects(write('confirm', first, 3, 1), { code: '22023' });
+    await assert.rejects(write('confirm', first, 3, 1, { title: 'Bad citation', sources: [{ document_id: randomUUID() }] }), { code: 'P0002' });
+    const confirmation = { title: 'Skip domain checks', request: randomUUID(), sources: [{ document_id: doc, page: 2, question: 'Q4' }] };
+    const accepted = await write('confirm', first, 3, 1, confirmation);
+    assert.deepEqual(await write('confirm', first, 3, 1, confirmation), accepted);
+    await assert.rejects(write('confirm', first, 3, 1, { ...confirmation, title: 'Changed title' }), { code: '23505' });
+    const { occurrences: [confirmed], patterns: [pattern] } = await current();
+    assert.equal(confirmed.pattern_id, pattern.id);
+    assert.equal(confirmed.sources[0].document_id, doc);
+    assert.equal(confirmed.sources[0].page, 2);
+    assert.equal(confirmed.history[0].action, 'confirm');
+
+    await assert.rejects(write('correct', first, 4, 2), /correction or void reason/);
+    const revised = { ...fields, cause: 'Confused the rule with a similar one' };
+    await write('correct', first, 4, 2, { fields: revised, reason: 'Reviewed the worked solution' });
+    const [corrected] = (await current()).occurrences;
+    assert.equal(corrected.id, first);
+    assert.equal(corrected.pattern_id, pattern.id);
+    assert.equal(corrected.history[1].before.cause, fields.cause);
+    assert.equal(corrected.history[1].after.cause, revised.cause);
+    assert.deepEqual(corrected.sources, []);
+    await assert.rejects(command('begin_file_delete', file), /diagnosis history/);
+    await assert.rejects(write('correct', first, 4, 2, { reason: 'Stale edit' }), /Record revision conflict/);
+    assert.deepEqual(await finish(), [{ workflow: 'complete' }]);
+
+    await write('draft', second, 6, null, { fields: { wrong_step: 'Separate error during substitution' } });
+    await assert.rejects(finish(), /Finish requires/);
+    await write('confirm', second, 7, 1, { pattern: pattern.id, fields: { ...fields, wrong_step: 'Separate error during substitution' } });
+    assert.equal((await current()).occurrences.filter(item => item.confirmed_at && !item.voided_at).length, 2);
+    assert.deepEqual(await finish(), [{ workflow: 'complete' }]);
+    await write('void', second, 9, 2, { reason: 'This step was only a transcription error' });
+    assert.equal((await current()).occurrences.filter(item => item.confirmed_at && !item.voided_at).length, 1);
+    assert.equal((await current()).occurrences.find(item => item.id === second).history.at(-1).action, 'void');
+    await write('void', first, 10, 3, { reason: 'Source showed this was not an error' });
+    assert.equal((await sql('select workflow from mb_records where id = $1', [record]))[0].workflow, 'analysing');
+    await as(other);
+    assert.deepEqual(await current(), { occurrences: [], patterns: [] });
+    await sql("select mb_create_record($1,'Foreign capture')", [foreignRecord]);
+    await assert.rejects(write('confirm', randomUUID(), 1, null, { record: foreignRecord, pattern: pattern.id }), { code: 'P0002' });
+    await assert.rejects(write('draft', randomUUID(), 11, null), { code: 'P0001' });
+    await as(null);
+    await assert.rejects(current(), { code: '42501' });
+  });
+
+  await t.test('replaces stored record error types with search over live occurrence categories', async () => {
+    const old = randomUUID();
+    const categorized = randomUUID();
+    const foreign = randomUUID();
+    await db.exec('reset role');
+    await sql(`insert into mb_records (id, user_id, captured_text, published_at, kind, tags, initial_error_type)
+      values ($1, $2, 'Classification migration sample', now(), 'problem', array['checks'], 'calculation_execution'),
+        ($3, $2, 'Multiple diagnoses', now(), null, array['checks'], null),
+        ($4, $5, 'Foreign diagnoses', now(), null, array['checks'], null)`,
+    [old, alice, categorized, foreign, bob]);
+    await sql(`insert into mb_occurrences (id, user_id, record_id, observed_at, category, voided_at)
+      values (gen_random_uuid(), $1, $2, now(), 'execution_error', null),
+        (gen_random_uuid(), $1, $2, now(), 'execution_error', null),
+        (gen_random_uuid(), $1, $2, now(), 'condition_omission', null),
+        (gen_random_uuid(), $1, $2, now(), 'reasoning_error', now()),
+        (gen_random_uuid(), $3, $4, now(), 'execution_error', null)`, [alice, categorized, bob, foreign]);
+    await db.exec(await readFile(new URL('202612260013_mistake_book_occurrence_categories.sql', migrations), 'utf8'));
+
+    assert.deepEqual(await sql(`select column_name from information_schema.columns
+      where table_schema = 'public' and table_name = 'mb_records' and column_name = 'initial_error_type'`), []);
+    assert.deepEqual(await sql('select * from mb_occurrences where record_id = $1', [old]), []);
+
+    const search = async (text, categories) => (await sql(`select mb_search_records(
+      p_archived => false, p_text => $1, p_from => null, p_until => null, p_subjects => null, p_topics => null,
+      p_kinds => null, p_categories => $2, p_tags => array['checks'], p_before => null, p_before_id => null) as result`,
+    [text, categories]))[0].result;
+    async function checkSearch(text, categories, ids) {
+      const { rows, count, hasMore } = await search(text, categories);
+      assert.deepEqual({ ids: rows.map(row => row.id).sort(), count, hasMore },
+        { ids: [...ids].sort(), count: ids.length, hasMore: false });
+    }
+    await as(alice);
+    await checkSearch('', [], [old, categorized]);
+    await checkSearch('', ['execution_error', 'condition_omission'], [categorized]);
+    await checkSearch('EXECUTION error', [], [categorized]);
+    await checkSearch('Multiple diagnoses', ['condition_omission'], [categorized]);
+    await checkSearch('condition omission', ['execution_error'], []);
+    await checkSearch('calculation execution', [], []);
+    await checkSearch('reasoning error', [], []);
+    await checkSearch('', ['reasoning_error'], []);
+
+    const classify = (id, revision) => sql(`select kind, tags, revision
+      from mb_save_record_classification($1, $2, 'concept', null, null, array[' Reviewed '])`, [id, revision]);
+    assert.deepEqual(await sql('select kind, tags, revision from mb_records where id = $1', [old]),
+      [{ kind: 'problem', tags: ['checks'], revision: 1 }]);
+    assert.deepEqual(await classify(old, 1), [{ kind: 'concept', tags: ['reviewed'], revision: 2 }]);
+    await assert.rejects(classify(foreign, 1), /Record not found/);
+    const batch = async changes => (await sql('select mb_batch_classify_records($1, $2) as result',
+      [JSON.stringify([{ id: old, revision: 2 }]), JSON.stringify(changes)]))[0].result;
+    await assert.rejects(batch({ initial_error_type: 'calculation_execution' }), /Invalid classification changes/);
+    assert.deepEqual(await batch({ kind: 'problem' }), [{ id: old, status: 'updated' }]);
+    assert.deepEqual(await sql('select tags, revision from mb_records where id = $1', [old]),
+      [{ tags: ['reviewed'], revision: 3 }]);
+  });
 });
 
 test('attachment validation applies the image and PDF limits before upload', () => {

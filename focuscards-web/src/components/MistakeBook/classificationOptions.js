@@ -3,45 +3,35 @@ export const recordTypes = [
   { id: 'concept', name: 'Concept', definition: 'A conceptual knowledge gap that does not necessarily originate from a specific question.' },
 ];
 
-export const initialErrorTypes = [
+export const errorCategories = [
   {
-    id: 'calculation_execution',
-    name: 'Calculation / Execution Error',
-    definition: 'You knew the correct method, but made a calculation or execution mistake.',
+    id: 'knowledge_gap',
+    name: 'Knowledge gap',
+    definition: 'You had never learned or had not yet understood the knowledge needed for this step.',
   },
   {
-    id: 'question_interpretation',
-    name: 'Question Interpretation Error',
-    definition: 'You misunderstood the question or misinterpreted its given information.',
+    id: 'misunderstanding',
+    name: 'Misunderstanding',
+    definition: 'You held an incorrect belief about a concept or misread what the question or its information meant.',
   },
   {
-    id: 'formula_application',
-    name: 'Formula / Principle Application Error',
-    definition: 'You selected or applied the wrong formula or principle for the conditions you had identified.',
+    id: 'retrieval_failure',
+    name: 'Retrieval failure',
+    definition: 'You had learned the required knowledge but could not recall it when you needed it.',
   },
   {
     id: 'condition_omission',
-    name: 'Condition / Assumption Omission',
-    definition: 'You overlooked a relevant condition, constraint or assumption that determines whether a method applies.',
+    name: 'Condition omission',
+    definition: 'You overlooked a relevant condition, constraint or assumption, such as a domain restriction.',
   },
   {
-    id: 'problem_modelling',
-    name: 'Problem Setup / Modelling Error',
-    definition: 'You understood the information, but struggled to turn it into equations or a workable model.',
+    id: 'reasoning_error',
+    name: 'Reasoning error',
+    definition: 'You understood the relevant information but made an invalid inference, built the wrong model, chose the wrong formula or relied on a guess.',
   },
   {
-    id: 'conceptual_misunderstanding',
-    name: 'Conceptual Misunderstanding',
-    definition: 'Your underlying understanding of a concept or principle was incorrect.',
-  },
-  {
-    id: 'recall_failure',
-    name: 'Recall Failure',
-    definition: 'You had learned this before but could not recall the required knowledge.',
-  },
-  {
-    id: 'guess_unreliable_method',
-    name: 'Guess / Unreliable Method',
-    definition: 'You relied on guessing or an unreliable solution strategy.',
+    id: 'execution_error',
+    name: 'Execution error',
+    definition: 'You chose the correct method but made a mistake while carrying it out, such as a sign or arithmetic error.',
   },
 ];

@@ -1,0 +1,298 @@
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { supabase } from '../../lib/supabase.js';
+import { createMistakeFilesApi } from '../../lib/mistakeBook/files.js';
+import { createMistakeLibraryApi, documentPath } from '../../lib/mistakeBook/library.js';
+import { errorCategories } from './classificationOptions.js';
+import ClassificationHelp from './ClassificationHelp.jsx';
+import { LibraryPdfActions } from './LibraryPdf.jsx';
+
+const control = 'mt-1 block w-full rounded-md border border-gray-300 bg-white p-2 text-sm dark:border-gray-600 dark:bg-gray-900';
+const button = 'rounded-md border border-gray-300 px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600';
+const primary = 'rounded-md bg-blue-600 px-3 py-1.5 text-sm text-white disabled:opacity-50';
+const fields = [
+  ['wrong_step', 'First wrong step or belief'], ['evidence', 'Evidence'], ['category', 'Error category'],
+  ['cause', 'Cause'], ['correction', 'Corrected reasoning'], ['rule_trigger', 'Rule trigger'],
+  ['rule_action', 'Rule action'], ['rule_verification', 'Rule verification'],
+];
+const categoryNames = Object.fromEntries(errorCategories.map(({ id, name }) => [id, name]));
+const fieldHelp = {
+  category: 'Choose the category that best describes the first wrong step or belief in this occurrence. You can leave it blank while drafting.',
+  rule_trigger: 'Describe the cue that should remind you to use the rule. For example, when you are about to apply a theorem with a domain restriction.',
+  rule_action: 'Describe the concrete step to take when you notice the cue. For example, write down the theorem’s domain restriction before substituting.',
+  rule_verification: 'Describe how you will check that the action worked. For example, compare each proposed input with the domain restriction before accepting the result.',
+};
+const actionNames = { confirm: 'Confirmed', correct: 'Corrected', void: 'Voided' };
+const initialFields = item => Object.fromEntries(fields.map(([key]) => [key, item?.[key] ?? '']));
+
+function DiagnosisText({ item, showWrongStep = true }) {
+  return <dl className="grid gap-2 sm:grid-cols-2">
+    {fields.map(([key, label]) => (showWrongStep || key !== 'wrong_step') && item?.[key] && <div key={key} className="min-w-0">
+      <dt className="font-medium">{label}</dt>
+      <dd className="whitespace-pre-wrap wrap-anywhere">{key === 'category' ? categoryNames[item[key]] : item[key]}</dd>
+    </div>)}
+  </dl>;
+}
+
+function CitationList({ sources, documents, files }) {
+  if (!sources?.length) return null;
+  return <ul aria-label="Occurrence citations" className="space-y-2">
+    {sources.map((source, index) => {
+      const doc = documents.get(source.document_id);
+      const locator = [source.page && `Page ${source.page}`, source.question && `Question ${source.question}`].filter(Boolean).join(' · ');
+      return <li className="flex flex-wrap items-start gap-x-2 rounded border border-gray-200 p-2 dark:border-gray-700" key={index}>
+        <div className="min-w-0 flex-1 wrap-anywhere">
+          <p className="font-medium">{doc?.title ?? 'Library document'}</p>
+          {locator && <p>{locator}</p>}
+          {source.note && <p className="whitespace-pre-wrap">{source.note}</p>}
+        </div>
+        {doc?.state === 'ready' && <LibraryPdfActions files={files} doc={doc} page={source.page} />}
+      </li>;
+    })}
+  </ul>;
+}
+
+function DiagnosisHistory({ entries, documents, files }) {
+  if (!entries.length) return null;
+  return <details>
+    <summary className="cursor-pointer">Diagnosis history</summary>
+    <ul className="mt-2 space-y-2">
+      {entries.map(entry => <li key={entry.id} className="rounded border border-gray-200 p-2 dark:border-gray-700">
+        <p>{actionNames[entry.action]} · <time dateTime={entry.created_at}>{new Date(entry.created_at).toLocaleString()}</time></p>
+        {entry.reason && <p className="whitespace-pre-wrap wrap-anywhere">{entry.reason}</p>}
+        <details className="mt-2">
+          <summary className="cursor-pointer">Diagnosis at this change</summary>
+          <DiagnosisText item={entry.after} />
+          <CitationList sources={entry.after.sources} documents={documents} files={files} />
+        </details>
+      </li>)}
+    </ul>
+  </details>;
+}
+
+function CitationEditor({ citations, catalog, courseId, failure, setCitations }) {
+  const id = useId();
+  const [crossCourse, setCrossCourse] = useState(false);
+  const ready = catalog?.documents.filter(doc => doc.state === 'ready') ?? [];
+  const matchingTypes = new Set(catalog?.types.filter(type => type.course_id === courseId).map(type => type.id));
+  const visible = courseId && !crossCourse ? ready.filter(doc => matchingTypes.has(doc.resource_type_id)) : ready;
+  function update(index, change) {
+    setCitations(previous => previous.map((row, position) => position === index ? { ...row, ...change } : row));
+  }
+  return <fieldset className="space-y-2">
+    <legend className="font-medium">Course Library citations</legend>
+    {failure && <p role="alert">Could not load Course Library documents.</p>}
+    {!catalog && !failure && <p role="status">Loading documents…</p>}
+    {catalog && courseId && <label className="flex items-center gap-2">
+      <input type="checkbox" checked={crossCourse} onChange={event => setCrossCourse(event.target.checked)} /> Browse other courses
+    </label>}
+    {catalog && !visible.length && <p>No ready documents in this selection.</p>}
+    {citations.map((source, index) => <div key={source.key} className="space-y-2 rounded border border-gray-200 p-2 dark:border-gray-700">
+      <div>
+        <label htmlFor={`${id}-${source.key}`} className="block">Citation {index + 1} document</label>
+        <select id={`${id}-${source.key}`} className={control} value={source.document_id} onChange={event => update(index, { document_id: event.target.value })}>
+          <option value="">Choose a document</option>
+          {source.document_id && !visible.some(doc => doc.id === source.document_id) && <option value={source.document_id}>
+            {ready.find(doc => doc.id === source.document_id)?.title ?? 'Existing document'}
+          </option>}
+          {visible.map(doc => <option key={doc.id} value={doc.id}>{documentPath(catalog, doc)} / {doc.title}</option>)}
+        </select>
+      </div>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <label>Page number<input className={control} type="number" min={1} max={2147483647} value={source.page ?? ''}
+          onChange={event => update(index, { page: event.target.value })} /></label>
+        <label>Question locator<input className={control} maxLength={120} value={source.question ?? ''}
+          onChange={event => update(index, { question: event.target.value })} /></label>
+      </div>
+      <label className="block">Citation note<input className={control} maxLength={1000} value={source.note ?? ''}
+        onChange={event => update(index, { note: event.target.value })} /></label>
+      <button type="button" className="underline" onClick={() => setCitations(previous => previous.filter((_, position) => position !== index))}>
+        Remove citation {index + 1}
+      </button>
+    </div>)}
+    <button type="button" className={button} disabled={!visible.length || citations.length >= 20}
+      onClick={() => setCitations(previous => [...previous, { key: crypto.randomUUID(), document_id: '' }])}>Add citation</button>
+  </fieldset>;
+}
+
+function OccurrenceEditor({ editor, recordRevision, patterns, catalog, courseId, catalogError, busy, save, close, onDirtyChange }) {
+  const item = editor.item;
+  const [draft, setDraft] = useState(() => initialFields(item));
+  const [citations, setCitations] = useState(() => (item?.sources ?? []).map(source => ({ ...source, key: crypto.randomUUID() })));
+  const [pattern, setPattern] = useState('');
+  const [title, setTitle] = useState('');
+  const [reason, setReason] = useState('');
+  const request = useRef(null);
+  const heading = useId();
+  const sources = citations.map(({ document_id, page, question, note }) => ({
+    document_id, page: page ? Number(page) : null, question: question ?? null, note: note ?? null,
+  }));
+  const dirty = JSON.stringify(draft) !== JSON.stringify(initialFields(item))
+    || JSON.stringify(sources) !== JSON.stringify((item?.sources ?? []).map(({ document_id, page, question, note }) => ({ document_id, page, question, note })))
+    || !!(pattern || title || reason);
+
+  useEffect(() => { onDirtyChange(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange(false), [onDirtyChange]);
+
+  const voiding = editor.mode === 'void';
+  const correcting = editor.mode === 'correct';
+  const validCitations = sources.every(source => source.document_id);
+  const complete = Object.values(draft).every(value => value.trim()) && validCitations;
+  const canConfirm = correcting ? complete && !!reason.trim() : complete && !!pattern && (pattern !== 'new' || !!title.trim());
+
+  function send(action) {
+    const payload = { id: editor.id, revision: item?.revision, action, fields: voiding ? {} : draft,
+      sources: voiding ? [] : sources, patternId: action === 'confirm' && pattern !== 'new' ? pattern : null,
+      patternTitle: action === 'confirm' && pattern === 'new' ? title.trim() : null, reason: reason.trim() || null };
+    const input = JSON.stringify(payload);
+    if (request.current?.input !== input) request.current = { input, id: crypto.randomUUID(), recordRevision };
+    void save({ ...payload, requestId: request.current.id, recordRevision: request.current.recordRevision });
+  }
+
+  return <form aria-labelledby={heading} className="rounded-md border border-gray-200 p-3 dark:border-gray-700" onSubmit={event => {
+    event.preventDefault();
+    const action = event.nativeEvent.submitter?.value;
+    if (busy) return;
+    if (action === 'draft' && validCitations) send('draft');
+    if (action === 'confirm' && canConfirm) send(correcting ? 'correct' : 'confirm');
+    if (action === 'void' && reason.trim()) send('void');
+  }}>
+    <fieldset disabled={busy} className="space-y-3">
+      <legend id={heading} className="font-semibold">{voiding ? 'Void occurrence' : correcting ? 'Correct diagnosis' : 'Occurrence draft'}</legend>
+      {!voiding && <>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {fields.map(([key, label]) => <div key={key}>
+            <div className="flex min-h-6 items-center gap-2">
+              <label htmlFor={`${heading}-${key}`}>{label}</label>
+              {fieldHelp[key] && <ClassificationHelp label={label} intro={fieldHelp[key]}
+                options={key === 'category' ? errorCategories : []} />}
+            </div>
+            {key === 'category' ? <select id={`${heading}-${key}`} className={control} value={draft[key]}
+              onChange={event => setDraft({ ...draft, [key]: event.target.value })}>
+              <option value="">Choose a category</option>
+              {errorCategories.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+            </select> : <textarea id={`${heading}-${key}`} className={control} rows={2} maxLength={4000} value={draft[key]}
+              onChange={event => setDraft({ ...draft, [key]: event.target.value })} />}
+          </div>)}
+        </div>
+        <CitationEditor citations={citations} catalog={catalog} courseId={courseId} failure={catalogError} setCitations={setCitations} />
+        {!correcting && <>
+          <div><label htmlFor={`${heading}-pattern`} className="block">Primary Pattern</label>
+          <select id={`${heading}-pattern`} className={control} value={pattern} onChange={event => {
+            setPattern(event.target.value);
+            if (event.target.value === 'new' && !title) setTitle(draft.wrong_step.trim().slice(0, 180));
+          }}>
+            <option value="">Choose a Pattern to confirm</option>
+            <option value="new">Create a Provisional Pattern</option>
+            {patterns.map(existing => <option key={existing.id} value={existing.id}>{existing.title}</option>)}
+          </select></div>
+          {pattern === 'new' && <label className="block">Pattern title<input className={control} maxLength={180}
+            value={title} onChange={event => setTitle(event.target.value)} /></label>}
+        </>}
+        {!complete && <p className="text-xs text-gray-600 dark:text-gray-400">Complete all diagnosis fields before confirming.</p>}
+      </>}
+      {(voiding || correcting) && <label className="block">{voiding ? 'Reason for voiding' : 'Reason for correction'}
+        <textarea className={control} rows={2} maxLength={1000} value={reason} onChange={event => setReason(event.target.value)} />
+      </label>}
+      <div className="flex flex-wrap gap-2">
+        {voiding ? <button type="submit" className={primary} value="void" disabled={!reason.trim()}>Confirm void</button> : <>
+          {!correcting && <button type="submit" className={button} value="draft" disabled={!validCitations}>Save occurrence draft</button>}
+          <button type="submit" className={primary} value="confirm" disabled={!canConfirm}>
+            {correcting ? 'Confirm correction' : 'Confirm occurrence'}
+          </button>
+        </>}
+        <button type="button" className={button} onClick={close}>Cancel</button>
+      </div>
+    </fieldset>
+  </form>;
+}
+
+export default function Occurrences({ api, userId, record, disabled, save, finish, feedback, onDirtyChange, className }) {
+  const library = useMemo(() => createMistakeLibraryApi(supabase, userId), [userId]);
+  const files = useMemo(() => createMistakeFilesApi(supabase, userId), [userId]);
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [failure, setFailure] = useState(false);
+  const [catalog, setCatalog] = useState(null);
+  const [catalogError, setCatalogError] = useState(false);
+  const [editor, setEditor] = useState(null);
+  const [retry, setRetry] = useState(0);
+  const { id, revision } = record;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setFailure(false);
+    api.diagnosis(id, controller.signal).then(value => {
+      if (!controller.signal.aborted) setData(value);
+    }).catch(() => {
+      if (!controller.signal.aborted) setFailure(true);
+    }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
+    return () => controller.abort();
+  }, [api, id, revision, retry]);
+
+  const needsCatalog = !!editor || !!data?.occurrences.some(item => item.sources.length || item.history.some(entry => entry.after.sources.length));
+  useEffect(() => {
+    if (!needsCatalog) return;
+    const controller = new AbortController();
+    setCatalogError(false);
+    library.catalog(controller.signal).then(value => {
+      if (!controller.signal.aborted) setCatalog(value);
+    }).catch(() => {
+      if (!controller.signal.aborted) setCatalogError(true);
+    });
+    return () => controller.abort();
+  }, [library, needsCatalog, retry]);
+
+  const items = data?.occurrences ?? [];
+  const documents = new Map(catalog?.documents.map(doc => [doc.id, doc]));
+  const patterns = new Map(data?.patterns.map(pattern => [pattern.id, pattern.title]));
+  const hasConfirmed = items.some(item => item.confirmed_at && !item.voided_at);
+  const hasDrafts = items.some(item => !item.confirmed_at && !item.voided_at);
+  const canFinish = record.workflow !== 'complete' && !!record.kind && hasConfirmed && !hasDrafts;
+  const locked = disabled || loading || failure;
+
+  return <section className={`${className} space-y-3`} aria-labelledby="error-occurrences-heading">
+    <header className="flex flex-wrap items-center justify-between gap-2">
+      <h2 id="error-occurrences-heading" className="font-semibold">Error Occurrences</h2>
+      <button type="button" className={button} disabled={locked || !!editor} onClick={() => {
+        if (items.length && !window.confirm('Record a distinct error or observation? Use Correct diagnosis to reanalyse an existing occurrence.')) return;
+        setEditor({ id: crypto.randomUUID(), mode: 'draft' });
+      }}>{items.length ? 'Add distinct occurrence' : 'Add occurrence'}</button>
+    </header>
+    {failure ? <p role="alert">Could not load diagnoses. <button type="button" className="underline"
+      onClick={() => setRetry(value => value + 1)}>Retry diagnoses</button></p>
+      : loading ? <p role="status">Loading diagnoses…</p> : null}
+    {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>}
+    {!!items.length && <ul className="space-y-3" aria-label="Occurrences">
+      {items.map(item => <li key={item.id} className="space-y-2 rounded-md border border-gray-200 p-3 dark:border-gray-700">
+        <p className="flex flex-wrap justify-between gap-2 font-medium">
+          <span className="wrap-anywhere">{item.wrong_step || 'Incomplete occurrence'}</span>
+          <span>{item.voided_at ? 'Voided' : item.confirmed_at ? 'Confirmed' : 'Draft'}</span>
+        </p>
+        {item.pattern_id && <p>Primary Pattern: {patterns.get(item.pattern_id)}</p>}
+        <DiagnosisText item={item} showWrongStep={false} />
+        <CitationList sources={item.sources} documents={documents} files={files} />
+        <DiagnosisHistory entries={item.history} documents={documents} files={files} />
+        {!item.voided_at && <div className="flex flex-wrap gap-2">
+          <button type="button" className={button} disabled={locked || !!editor} onClick={() => setEditor({
+            id: item.id, item, mode: item.confirmed_at ? 'correct' : 'draft',
+          })}>{item.confirmed_at ? 'Correct diagnosis' : 'Edit occurrence draft'}</button>
+          <button type="button" className={button} disabled={locked || !!editor}
+            onClick={() => setEditor({ id: item.id, item, mode: 'void' })}>{item.confirmed_at ? 'Void occurrence' : 'Discard draft'}</button>
+        </div>}
+      </li>)}
+    </ul>}
+    {editor && <OccurrenceEditor key={`${editor.id}/${editor.mode}`} editor={editor} recordRevision={revision} patterns={data?.patterns ?? []}
+      catalog={catalog} courseId={record.course_id} catalogError={catalogError} busy={locked} onDirtyChange={onDirtyChange}
+      close={() => setEditor(null)} save={async draft => {
+        if (await save(draft)) { setEditor(null); setRetry(value => value + 1); }
+      }} />}
+    <div className="flex flex-wrap items-center gap-3">
+      <button type="button" className={primary} disabled={locked || !!editor || !canFinish} onClick={() => void finish()}>Finish</button>
+      {!hasConfirmed ? <p>A confirmed error occurrence is required to finish a record.</p>
+        : !record.kind ? <p>Choose a record type before finishing.</p>
+          : hasDrafts ? <p>Confirm or discard the remaining drafts before finishing.</p>
+            : record.workflow === 'complete' ? <p>Diagnosis complete.</p> : null}
+    </div>
+  </section>;
+}

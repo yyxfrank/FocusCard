@@ -5,6 +5,7 @@ import RecordClassification from './RecordClassification.jsx';
 import Attachments from './Attachments.jsx';
 import RecordSources from './RecordSources.jsx';
 import AcademicContext from './AcademicContext.jsx';
+import Occurrences from './Occurrences.jsx';
 
 const contentFields = [
   ['question_source', 'Question source', 'e.g. Structure EP1 · Q3'],
@@ -14,7 +15,7 @@ const contentFields = [
 ];
 const contentOf = record => Object.fromEntries(contentFields.map(([key]) => [key, record[key] ?? '']));
 const classificationOf = record => ({
-  kind: record.kind ?? '', initial_error_type: record.initial_error_type ?? '',
+  kind: record.kind ?? '',
   subject_id: record.subject_id ?? '', topic_id: record.topic_id ?? '', tags: record.tags,
 });
 const discardMessage = 'Discard your unsaved changes to this record?';
@@ -50,13 +51,14 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
   const [loadFailed, setLoadFailed] = useState(false);
   const [conflict, setConflict] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [occurrenceDirty, setOccurrenceDirty] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const request = useRef(null);
   const attachmentRefresh = useRef(null);
   const conflictHeading = useRef(null);
   const contentDirty = record && JSON.stringify(content) !== JSON.stringify(contentOf(record));
   const classificationDirty = Object.keys(classification).length > 0;
-  const dirty = contentDirty || classificationDirty;
+  const dirty = contentDirty || classificationDirty || occurrenceDirty;
   const busy = pending !== null;
 
   const perform = useCallback(async (action, callback) => {
@@ -71,15 +73,20 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
       if (controller.signal.aborted) return;
       if (action === 'load') {
         setLoadFailed(true);
-      } else if (error?.code === 'P0001' && error.message === 'Record revision conflict') {
+      } else if (error?.code === 'P0001' && ['Record revision conflict', 'Occurrence revision conflict'].includes(error.message)) {
         setConflict(true);
       } else {
         const message = action === 'archive'
           ? 'Couldn’t confirm this archive change. Reload the record or try again.'
           : action === 'academic'
           ? 'Couldn’t save the academic context. Your selection is still here. Try saving again.'
+          : ['occurrence', 'finish'].includes(action)
+          ? error.code === '23505' ? 'This Pattern title or citation already exists. Choose an existing Pattern or revise the citation.'
+            : error.code === 'P0002' ? 'A selected Pattern or citation is unavailable.'
+              : 'Couldn’t save the diagnosis. Check the fields and try again.'
           : 'Couldn’t confirm the save. Your edits are still here. Try saving again.';
-        const section = action === 'academic' ? 'academic' : ['content', 'archive'].includes(action) ? 'content' : 'classification';
+        const section = ['occurrence', 'finish'].includes(action) ? 'diagnosis'
+          : action === 'academic' ? 'academic' : ['content', 'archive'].includes(action) ? 'content' : 'classification';
         setFeedback({ section, error: true, message });
       }
     } finally {
@@ -153,6 +160,27 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
       if (signal.aborted) return;
       setRecord(next);
       setFeedback({ section: 'content', message: archived ? 'Record archived.' : 'Record restored.' });
+    });
+  }
+
+  function saveOccurrence(draft) {
+    return perform('occurrence', async signal => {
+      const next = await api.writeOccurrence(record, draft, signal);
+      if (signal.aborted) return false;
+      setRecord(previous => next.revision >= previous.revision ? { ...previous, revision: next.revision, workflow: next.workflow } : previous);
+      const message = { draft: 'Occurrence draft saved.', confirm: 'Occurrence confirmed.',
+        correct: 'Diagnosis corrected.', void: 'Occurrence voided.' }[draft.action];
+      setFeedback({ section: 'diagnosis', message });
+      return true;
+    });
+  }
+
+  function finishDiagnosis() {
+    return perform('finish', async signal => {
+      const next = await api.finishRecord(record, signal);
+      if (signal.aborted) return;
+      setRecord(next);
+      setFeedback({ section: 'diagnosis', message: 'Record finished.' });
     });
   }
 
@@ -248,13 +276,9 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
               <Feedback value={feedback?.section === 'content' ? feedback : null} />
             </section>
 
-            <div className="flex flex-wrap items-center gap-3 px-1">
-              <button type="button" disabled className="rounded-md border border-gray-300 dark:border-gray-600 px-3 py-2 opacity-60"
-                aria-describedby="finish-requirement">Finish</button>
-              <p id="finish-requirement" className="text-gray-600 dark:text-gray-400">
-                A confirmed error occurrence is required to finish a record.
-              </p>
-            </div>
+            <Occurrences key={`occurrences/${taxonomyVersion}`} api={api} userId={userId} record={record} className={panel}
+              disabled={busy || conflict} save={saveOccurrence} finish={finishDiagnosis} onDirtyChange={setOccurrenceDirty}
+              feedback={feedback?.section === 'diagnosis' ? feedback : null} />
           </div>
         </div>}
       </div>
