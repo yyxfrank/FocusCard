@@ -4,6 +4,7 @@ import { createMistakeFilesApi } from '../lib/mistakeBook/files.js';
 import { supabase } from '../lib/supabase.js';
 
 function message(error, fallback) {
+  if (error.code === '23503' && error.message === 'Unlink this document from all mistakes before deleting it.') return error.message;
   if (error.code === '23503') return 'This item still has dependent folders, records, or source notes.';
   if (error.code === '23505') return 'An item with this name or locator already exists.';
   if (error.code === '54000') return 'File quota or pending upload limit reached.';

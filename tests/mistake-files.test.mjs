@@ -511,7 +511,7 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     assert.equal((await resolveDownload(file)).length, 1);
   });
 
-  await t.test('document-mistake links are canonical, owner scoped and survive archiving', async () => {
+  await t.test('library upgrades drop legacy metadata and preserve linked documents through archive and deletion', async () => {
     await db.exec('reset role');
     await db.exec(await readFile(new URL('202612260007_mistake_book_document_mistakes.sql', migrations), 'utf8'));
     const [owner, other, year, course, folder, file, doc, first, second, otherRecord] =
@@ -552,7 +552,7 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     assert.deepEqual((await linkable(doc, 'quadratic')).map(row => row.id), [first]);
     assert.deepEqual(await linkable(doc, 'no such text'), []);
 
-    await sql("select mb_update_library_document($1, 1, $2, 'Paper', 'official_handout', null, null, null, true)", [doc, folder]);
+    await sql("select mb_update_library_document($1, 1, $2, 'Paper', 'official_handout', 'Old author', 'Old edition', 'Old notes', true)", [doc, folder]);
     assert.equal((await documentMistakes(doc)).length, 2);
     assert.equal((await sql('select mb_record_sources($1) as result', [first]))[0].result.links.length, 1);
 
@@ -575,6 +575,33 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     assert.equal((await documentMistakes(doc)).length, 1);
     assert.equal((await sql('select count(*)::int as n from mb_records where id = $1', [first]))[0].n, 1);
     assert.equal((await sql("select count(*)::int as n from mb_documents where id = $1", [doc]))[0].n, 1);
+
+    await db.exec('reset role');
+    await db.exec(await readFile(new URL('202612260008_mistake_book_document_metadata_and_delete.sql', migrations), 'utf8'));
+    assert.deepEqual(await sql(`select column_name from information_schema.columns
+      where table_schema = 'public' and table_name = 'mb_documents' and column_name in ('author', 'edition', 'notes')`), []);
+
+    await as(other);
+    await assert.rejects(command('begin_file_delete', file), { code: 'P0002' });
+    await as(owner);
+    await assert.rejects(command('begin_file_delete', file), { code: '23503' });
+    assert.equal((await resolveDownload(file)).length, 1);
+    const [remaining] = await documentMistakes(doc);
+    await sql('select mb_delete_record_document($1, $2, $3)', [remaining.id, second, remaining.revision]);
+    await sql("select mb_update_library_document($1, 2, $2, 'Renamed', 'official_handout', false)", [doc, folder]);
+
+    assert.equal((await command('begin_file_delete', file)).state, 'deleting');
+    assert.equal((await command('finish_file_delete', file)).charged_bytes, 20);
+    assert.deepEqual(await resolveDownload(file), []);
+    await assert.rejects(link(randomUUID(), first), { code: 'P0002' });
+    await as(owner, 'object.delete_many');
+    assert.deepEqual(await sql('delete from storage.objects where bucket_id = $1 and name = $2 returning name', [bucket, key]), [{ name: key }]);
+    const deleted = await command('finish_file_delete', file);
+    assert.equal(deleted.state, 'deleted');
+    assert.equal(deleted.charged_bytes, 0);
+    assert.deepEqual(await command('finish_file_delete', file), deleted);
+    assert.deepEqual(await sql('select id from mb_documents where id = $1', [doc]), []);
+    assert.equal((await sql('select id from mb_records where id in ($1,$2)', [first, second])).length, 2);
   });
 });
 

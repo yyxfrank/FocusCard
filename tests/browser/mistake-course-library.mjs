@@ -104,6 +104,10 @@ test('folder explorer navigates, uploads into the selected folder and links mist
   await page.getByRole('button', { name: 'Expand Control', exact: true }).click();
   await tree.getByRole('button', { name: 'Handouts', exact: true }).click();
   await button(page, 'Manage document').click();
+  await page.getByLabel('Document title').waitFor();
+  for (const label of ['Author', 'Edition or date', 'Document notes']) {
+    assert.equal(await page.getByLabel(label, { exact: true }).count(), 0);
+  }
   const linked = page.getByRole('region', { name: 'Linked mistakes' });
   await linked.getByText('Linked Mistakes (1)', { exact: true }).waitFor();
   await linked.getByText('A derivative sign error', { exact: true }).waitFor();
@@ -161,6 +165,20 @@ test('folder explorer navigates, uploads into the selected folder and links mist
   await page.getByText('No linked resources.', { exact: true }).waitFor();
   assert.equal((await db.query('select count(*)::int as n from mb_record_documents')).rows[0].n, 0);
   assert.equal((await db.query('select count(*)::int as n from mb_documents')).rows[0].n, 1);
+
+  await button(page, 'Back to Course Library').click();
+  await button(page, 'Expand IB').click();
+  await button(page, 'Expand Materials').click();
+  await tree.getByRole('button', { name: 'Example Papers', exact: true }).click();
+  page.once('dialog', dialog => dialog.dismiss());
+  await button(page, 'Delete document').click();
+  await page.getByText('Renamed paper', { exact: true }).waitFor();
+  page.once('dialog', dialog => dialog.accept());
+  await button(page, 'Delete document').click();
+  await page.getByText('No documents in this resource type.', { exact: true }).waitFor();
+  assert.deepEqual((await db.query('select state, charged_bytes from mb_files')).rows, [{ state: 'deleted', charged_bytes: 0 }]);
+  assert.equal((await db.query('select count(*)::int as n from mb_documents')).rows[0].n, 0);
+  assert.equal((await db.query("select count(*)::int as n from storage.objects where bucket_id = 'mistake-book'")).rows[0].n, 0);
 });
 
 test('mobile folder explorer drills into folders and shows documents', { timeout: 60_000 }, async t => {

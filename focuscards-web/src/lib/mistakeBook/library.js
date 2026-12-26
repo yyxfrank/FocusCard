@@ -66,7 +66,7 @@ export function createMistakeLibraryApi(client, userId) {
     }, signal),
     updateDocument: (entry, signal) => call('mb_update_library_document', {
       p_id: entry.id, p_revision: entry.revision, p_folder: entry.folder, p_title: entry.title,
-      p_kind: entry.sourceKind, p_author: entry.author, p_edition: entry.edition, p_notes: entry.notes, p_archived: entry.archived,
+      p_kind: entry.sourceKind, p_archived: entry.archived,
     }, signal),
     saveLink: (recordId, draft, signal) => call('mb_save_record_document', {
       p_id: draft.id, p_record: recordId, p_document: draft.documentId, p_page: draft.page ? Number(draft.page) : null,

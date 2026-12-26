@@ -113,9 +113,6 @@ function DocumentForm({ catalog, initialFolder, document, busy, save, close }) {
   const [title, setTitle] = useState(document?.title ?? '');
   const [folder, setFolder] = useState(document?.resource_type_id ?? initialFolder);
   const [sourceKind, setSourceKind] = useState(document?.source_kind ?? 'unknown');
-  const [author, setAuthor] = useState(document?.author ?? '');
-  const [edition, setEdition] = useState(document?.edition ?? '');
-  const [notes, setNotes] = useState(document?.notes ?? '');
   const [archived, setArchived] = useState(!!document?.archived_at);
   const pending = useRef(null);
   const initialType = catalog.types.find(type => type.id === initialFolder);
@@ -129,8 +126,7 @@ function DocumentForm({ catalog, initialFolder, document, busy, save, close }) {
       }
     }
     void save({ id: document?.id ?? pending.current.id, revision: document?.revision,
-      fileId: pending.current?.fileId, file, title, folder: document ? folder : (initialFolder ?? folder), sourceKind,
-      author, edition, notes, archived });
+      fileId: pending.current?.fileId, file, title, folder: document ? folder : (initialFolder ?? folder), sourceKind, archived });
   }
 
   return <form className={panel} onSubmit={submit}>
@@ -150,16 +146,8 @@ function DocumentForm({ catalog, initialFolder, document, busy, save, close }) {
         entries={labeledTypes(catalog, document.resource_type_id)} empty="Select a resource type" />}
       <LibrarySelect label="Source kind" value={sourceKind} onChange={setSourceKind}
         entries={Object.entries(sourceKinds).map(([id, label]) => ({ id, label }))} />
-      {document && <>
-        <label className="block text-sm">Author<input className={libraryControl} maxLength={180} value={author}
-          onChange={event => setAuthor(event.target.value)} /></label>
-        <label className="block text-sm">Edition or date<input className={libraryControl} maxLength={180} value={edition}
-          onChange={event => setEdition(event.target.value)} /></label>
-        <label className="block text-sm">Document notes<textarea className={libraryControl} maxLength={3000} value={notes}
-          onChange={event => setNotes(event.target.value)} /></label>
-        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={archived}
-          onChange={event => setArchived(event.target.checked)} />Archived</label>
-      </>}
+      {document && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={archived}
+        onChange={event => setArchived(event.target.checked)} />Archived</label>}
       <div className="flex flex-wrap gap-2">
         <button type="submit" className={primary} disabled={!title.trim() || !folder || (!document && (!file || !initialFolder))}>
           {document ? 'Save document' : 'Upload PDF'}
@@ -471,6 +459,18 @@ export default function CourseLibrary({ userId, onBusyChange, openRecord }) {
     setDocEditor(null);
   }
 
+  async function removeDocument(doc) {
+    if (doc.state !== 'deleting' && !window.confirm(doc.state === 'ready'
+      ? `Permanently delete “${doc.title}” and its PDF?`
+      : `Cancel the upload for “${doc.title}”?`)) return;
+    const removed = await run(async signal => {
+      const file = await files.remove(doc.file_id, signal);
+      if (file.state !== 'deleted') throw new Error('Deletion is pending. Retry to finish removing the PDF.');
+    }, 'Could not delete this PDF. Retry the deletion.');
+    if (removed && docEditor?.doc?.id === doc.id) setDocEditor(null);
+  }
+
+  const editorVisible = docEditor && (!docEditor.doc || documents.some(doc => doc.id === docEditor.doc.id && doc.state === 'ready'));
   const selectedDocType = docEditor?.doc && catalog.types.find(item => item.id === docEditor.doc.resource_type_id);
   const crumbs = [{
     label: 'Course Library',
@@ -615,16 +615,18 @@ export default function CourseLibrary({ userId, onBusyChange, openRecord }) {
               <div className="min-w-0 flex-1 space-y-1">
                 <p className="wrap-anywhere font-medium">{doc.title}{doc.archived_at && ' (archived)'}</p>
                 <p className="wrap-anywhere text-xs text-gray-600 dark:text-gray-400">
-                  {[formatBytes(doc.expected_bytes), sourceKinds[doc.source_kind], doc.author, doc.edition].filter(Boolean).join(' · ')}
+                  {[formatBytes(doc.expected_bytes), sourceKinds[doc.source_kind]].filter(Boolean).join(' · ')}
                 </p>
-                {doc.notes && <p className="whitespace-pre-wrap wrap-anywhere">{doc.notes}</p>}
                 <div className="flex flex-wrap gap-x-3 gap-y-1">
                   {doc.state === 'ready' ? <>
                     <LibraryPdfActions files={files} doc={doc} autoView={autoViewId === doc.id} />
                     <button type="button" className="underline" disabled={busy} onClick={() => showDocEditor(doc)}>Manage document</button>
+                    <button type="button" className="text-red-700 underline dark:text-red-300" disabled={busy}
+                      onClick={() => void removeDocument(doc)}>Delete document</button>
                   </> : <>
-                    <span>{doc.state === 'deleting' ? 'Cancelling upload' : 'Upload pending'}</span>
-                    <button type="button" className="underline" disabled={busy} onClick={() => run(signal => files.recover(doc.file_id, signal))}>Check upload</button>
+                    <span>{doc.state === 'deleting' ? 'Deletion pending' : 'Upload pending'}</span>
+                    {doc.state === 'pending' && <button type="button" className="underline" disabled={busy}
+                      onClick={() => run(signal => files.recover(doc.file_id, signal))}>Check upload</button>}
                     {doc.state === 'pending' && <label className="cursor-pointer underline">Choose original PDF
                       <input type="file" className="sr-only" accept="application/pdf,.pdf" disabled={busy} aria-label={`Resume ${doc.title}`}
                         onChange={event => {
@@ -636,9 +638,8 @@ export default function CourseLibrary({ userId, onBusyChange, openRecord }) {
                             try { await uploadPdf(doc.file_id, file, signal); } finally { setProgress(''); }
                           });
                         }} /></label>}
-                    <button type="button" className="underline" disabled={busy} onClick={() => {
-                      if (window.confirm(`Cancel the upload for “${doc.title}”?`)) void run(signal => files.remove(doc.file_id, signal));
-                    }}>Cancel upload</button>
+                    <button type="button" className="underline" disabled={busy} onClick={() => void removeDocument(doc)}>
+                      {doc.state === 'deleting' ? 'Retry deletion' : 'Cancel upload'}</button>
                   </>}
                 </div>
               </div>
@@ -648,9 +649,9 @@ export default function CourseLibrary({ userId, onBusyChange, openRecord }) {
       </section>
     </div>
 
-    {docEditor && type && <DocumentForm key={`document/${docEditor.doc?.id ?? `new/${type.id}`}`} catalog={catalog} initialFolder={type.id}
+    {editorVisible && type && <DocumentForm key={`document/${docEditor.doc?.id ?? `new/${type.id}`}`} catalog={catalog} initialFolder={type.id}
       document={docEditor.doc} busy={busy} save={saveDocument} close={() => setDocEditor(null)} />}
-    {docEditor?.doc && <LinkedMistakes key={`links/${docEditor.doc.id}`} api={api} doc={docEditor.doc} blocked={busy}
+    {editorVisible && docEditor.doc && <LinkedMistakes key={`links/${docEditor.doc.id}`} api={api} doc={docEditor.doc} blocked={busy}
       canLink={!docEditor.doc.archived_at && !!selectedDocType && activeType(catalog, selectedDocType)} run={run} openRecord={openRecord} />}
   </section>;
 }

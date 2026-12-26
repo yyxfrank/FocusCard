@@ -754,6 +754,17 @@ Apply `202612260007_mistake_book_document_mistakes.sql` after
 owner-scoped read RPCs `mb_document_mistakes` and `mb_linkable_records`
 and no tables or write paths.
 
+**Document management follow-up.** Apply
+`202612260008_mistake_book_document_metadata_and_delete.sql` after
+`202612260007`. It removes the Author, Edition or date, and Document
+notes columns and their stored values. Delete document uses the existing
+private file deletion and retry flow. Unlink all mistake citations first.
+The document row is removed and quota is released after Storage confirms
+the PDF is absent. The focused file and download command
+`node --test tests/mistake-files.test.mjs tests/mistake-download.test.mjs`
+passed 25 tests. Both Course Library Edge tests, Web lint and Web build
+passed. The target database migration was not run.
+
 **Local verification.** `node --test tests/mistake-files.test.mjs`
 passed 18 tests, including canonical link ownership, duplicate
 prevention, archiving and unlink preservation. `npm.cmd test` passed 107

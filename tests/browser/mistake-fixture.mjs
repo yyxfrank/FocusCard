@@ -218,8 +218,8 @@ function execute(tx, { pathname, searchParams: params }, body) {
       return tx.query('select mb_reserve_library_document($1,$2,$3,$4,$5,$6,$7) as scalar_result',
         [body.p_id, body.p_file, body.p_folder, body.p_title, body.p_kind, body.p_filename, body.p_bytes]);
     case '/rest/v1/rpc/mb_update_library_document':
-      return tx.query('select mb_update_library_document($1,$2,$3,$4,$5,$6,$7,$8,$9) as scalar_result',
-        [body.p_id, body.p_revision, body.p_folder, body.p_title, body.p_kind, body.p_author, body.p_edition, body.p_notes, body.p_archived]);
+      return tx.query('select mb_update_library_document($1,$2,$3,$4,$5,$6) as scalar_result',
+        [body.p_id, body.p_revision, body.p_folder, body.p_title, body.p_kind, body.p_archived]);
     case '/rest/v1/rpc/mb_reserve_file':
       return tx.query('select * from mb_reserve_file($1,$2,$3,$4)',
         [body.p_id, body.p_purpose, body.p_media_type, body.p_expected_bytes]);
