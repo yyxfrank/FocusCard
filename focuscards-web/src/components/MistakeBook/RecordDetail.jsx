@@ -3,6 +3,7 @@ import WorkspaceLayout from '../WorkspaceLayout.jsx';
 import { imageCaptureTitle } from '../../lib/mistakeBook/records.js';
 import RecordClassification from './RecordClassification.jsx';
 import Attachments from './Attachments.jsx';
+import RecordSources from './RecordSources.jsx';
 
 const contentFields = [
   ['question_source', 'Question source', 'e.g. Structure EP1 · Q3'],
@@ -47,6 +48,7 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
   const [pending, setPending] = useState(null);
   const [loadFailed, setLoadFailed] = useState(false);
   const [conflict, setConflict] = useState(false);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const request = useRef(null);
   const attachmentRefresh = useRef(null);
@@ -78,7 +80,8 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
             ? 'A label with that name already exists. Reload the record to refresh the list of labels.'
             : 'Couldn’t create the label. Try again.'
           : 'Couldn’t confirm the save. Your edits are still here. Try saving again.';
-        setFeedback({ section: ['content', 'archive'].includes(action) ? 'content' : 'classification', error: true, message });
+        const section = action === 'course' ? 'course' : ['content', 'archive'].includes(action) ? 'content' : 'classification';
+        setFeedback({ section, error: true, message });
       }
     } finally {
       if (request.current === controller) request.current = null;
@@ -209,6 +212,17 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
             </section>
             <Attachments key={`${userId}/${record.id}`} userId={userId} recordId={record.id}
               imageOnly={record.captured_text === null} onChanged={refreshAttachmentRevision} />
+            <details className={panel} onToggle={event => setSourcesOpen(event.currentTarget.open)}>
+              <summary className="cursor-pointer font-semibold">Course sources</summary>
+              {sourcesOpen && <RecordSources userId={userId} record={record} disabled={busy || conflict}
+                changeCourse={course => perform('course', async signal => {
+                  const next = await api.setCourse(record, course, signal);
+                  if (signal.aborted) return;
+                  setRecord(next);
+                  setFeedback({ section: 'course', message: 'Course saved.' });
+                })} />}
+              <Feedback value={feedback?.section === 'course' ? feedback : null} />
+            </details>
           </div>
 
           <div className="space-y-4 text-sm">

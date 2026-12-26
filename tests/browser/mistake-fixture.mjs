@@ -197,6 +197,38 @@ export async function startApp(t, { enabled = true } = {}) {
 // persistence, workflow, idempotency and ownership checks under authenticated.
 function execute(tx, { pathname, searchParams: params }, body) {
   switch (pathname) {
+    case '/rest/v1/rpc/mb_library_catalog':
+      return tx.query('select mb_library_catalog() as scalar_result');
+    case '/rest/v1/rpc/mb_record_sources':
+      return tx.query('select mb_record_sources($1) as scalar_result',
+        [body.p_record]);
+    case '/rest/v1/rpc/mb_save_library_folder':
+      return tx.query('select mb_save_library_folder($1,$2,$3,$4,$5,$6) as scalar_result',
+        [body.p_kind, body.p_id, body.p_parent, body.p_name, body.p_revision, body.p_archived]);
+    case '/rest/v1/rpc/mb_delete_library_folder':
+      return tx.query('select mb_delete_library_folder($1,$2,$3) as scalar_result',
+        [body.p_kind, body.p_id, body.p_revision]);
+    case '/rest/v1/rpc/mb_reserve_library_document':
+      return tx.query('select mb_reserve_library_document($1,$2,$3,$4,$5,$6,$7) as scalar_result',
+        [body.p_id, body.p_file, body.p_folder, body.p_title, body.p_kind, body.p_filename, body.p_bytes]);
+    case '/rest/v1/rpc/mb_update_library_document':
+      return tx.query('select mb_update_library_document($1,$2,$3,$4,$5,$6,$7,$8,$9) as scalar_result',
+        [body.p_id, body.p_revision, body.p_folder, body.p_title, body.p_kind, body.p_author, body.p_edition, body.p_notes, body.p_archived]);
+    case '/rest/v1/rpc/mb_reserve_file':
+      return tx.query('select * from mb_reserve_file($1,$2,$3,$4)',
+        [body.p_id, body.p_purpose, body.p_media_type, body.p_expected_bytes]);
+    case '/rest/v1/rpc/mb_set_record_course':
+      return tx.query('select * from mb_set_record_course($1,$2,$3)',
+        [body.p_id, body.p_revision, body.p_course]);
+    case '/rest/v1/rpc/mb_save_record_document':
+      return tx.query('select mb_save_record_document($1,$2,$3,$4,$5,$6,$7,$8) as scalar_result',
+        [body.p_id, body.p_record, body.p_document, body.p_page, body.p_question, body.p_note, body.p_revision, body.p_cross_course]);
+    case '/rest/v1/rpc/mb_delete_record_document':
+      return tx.query('select mb_delete_record_document($1,$2,$3) as scalar_result',
+        [body.p_id, body.p_record, body.p_revision]);
+    case '/rest/v1/rpc/mb_save_source_conflict':
+      return tx.query('select mb_save_source_conflict($1,$2,$3,$4,$5,$6) as scalar_result',
+        [body.p_id, body.p_record, body.p_first, body.p_second, body.p_note, body.p_remove]);
     case '/rest/v1/mb_files':
       return tx.query('select * from mb_files where id = $1', [params.get('id').slice(3)]);
     case '/rest/v1/rpc/mb_record_attachments':

@@ -663,7 +663,40 @@ owner-only; switching accounts clears private previews.
 
 ### S2.3 --- Course Library and source linking
 
-**Status: IN PROGRESS**
+**Status: AWAITING USER VERIFICATION**
+
+**Implementation.** Course Library manages academic years, courses,
+resource types and PDF documents with stable IDs. Folder deletion is
+limited to empty, unreferenced nodes. Documents use the existing private
+file lifecycle and can be archived while their citations stay usable.
+The PDF viewer renders pages to canvas inside an opaque-origin sandbox.
+Record Detail can assign a course, link reusable PDFs with page,
+question and note locators, and save conflict notes citing two links.
+The picker starts within the record's course and requires explicit
+selection to browse another. Linking does not select PDF bytes for an
+export. Apply `202612260005_mistake_book_course_library.sql` and then
+`202612260006_mistake_book_course_library_commands.sql` after S2.2.
+
+**Local verification.** `node --test tests/mistake-files.test.mjs tests/mistake-download.test.mjs`
+passed 24 tests. `npm.cmd --prefix focuscards-web run lint`,
+`npm.cmd --prefix focuscards-web run build` and `git diff --check` passed.
+The build warned about large chunks, including the lazy PDF worker.
+Six focused Edge browser tests passed against local Vite, PGlite,
+and simulated Supabase Auth and Storage.
+
+```powershell
+$env:NODE_PATH = Join-Path $env:USERPROFILE '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules'
+$env:BROWSER_CHANNEL = 'msedge'
+$env:FOCUSCARD_ATTACHMENT_SCREENSHOTS = '0'
+node --test --test-concurrency=1 --test-name-pattern '^(library PDF|record attachments upload|browser previews an authenticated image|image-only capture|mixed capture)' tests/browser/mistake-course-library.mjs tests/browser/mistake-detail.mjs tests/browser/mistake-image-capture.mjs
+```
+
+**User verification.** Apply both migrations in the target environment.
+Create a hierarchy, upload and view a private PDF, then link it from two
+records with different page or question locators. Move or rename the
+document and confirm both citations still work. Hosted deployment and
+Storage behavior have not been verified. The changes await manual
+acceptance and a user commit.
 
 **Goal:** Make course materials reusable evidence, not duplicate
 attachments.

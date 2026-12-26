@@ -444,6 +444,72 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     assert.equal(await number(separate.id), 1);
     assert.equal(await number(next.id), undefined);
   });
+
+  await t.test('library files are owner scoped, reused by citations and retained when archived and unlinked', async () => {
+    await db.exec('reset role');
+    for (const name of ['202612260005_mistake_book_course_library', '202612260006_mistake_book_course_library_commands']) {
+      await db.exec(await readFile(new URL(`${name}.sql`, migrations), 'utf8'));
+    }
+    const [owner, year, course, otherCourse, folder, otherFolder, doc, file, record, another, link, otherLink, note] =
+      Array.from({ length: 13 }, () => randomUUID());
+    await sql('insert into auth.users values ($1)', [owner]);
+
+    const saveFolder = (kind, id, parent, name) => sql('select mb_save_library_folder($1,$2,$3,$4,null,false)', [kind, id, parent, name]);
+    const reserveDocument = () => sql("select mb_reserve_library_document($1,$2,$3,'Paper','official_handout','paper.pdf',20)", [doc, file, folder]);
+    const addLink = (id, rec, cross, page = 2) => sql("select mb_save_record_document($1,$2,$3,$4,' Q1 ',' evidence ',null,$5)", [id, rec, doc, page, cross]);
+    const unlink = (id, rec) => sql('select mb_delete_record_document($1,$2,1)', [id, rec]);
+    const catalog = async () => (await sql('select mb_library_catalog() as result'))[0].result;
+    const update = (revision, archived) => sql("select mb_update_library_document($1,$2,$3,'Renamed','textbook',null,null,null,$4)",
+      [doc, revision, otherFolder, archived]);
+
+    await as(owner, 'object.upload');
+    await saveFolder('year', year, null, '2026');
+    await saveFolder('course', course, year, 'Calculus');
+    await saveFolder('course', otherCourse, year, 'Physics');
+    await saveFolder('type', folder, course, 'Past papers');
+    await saveFolder('type', otherFolder, otherCourse, 'Examples');
+    await reserveDocument();
+    await reserveDocument();
+    await sql("select mb_create_record($1,'First record'), mb_create_record($2,'Second record')", [record, another]);
+    await sql('select mb_set_record_course($1,1,$3), mb_set_record_course($2,1,$4)', [record, another, course, otherCourse]);
+    assert.equal((await catalog()).documents[0].state, 'pending');
+    await assert.rejects(addLink(link, record, false), { code: 'P0002' });
+    const [{ object_key }] = await sql('select object_key from mb_files where id = $1', [file]);
+    await put(object_key, owner, { mimetype: 'application/pdf', size: 20 });
+    await command('finalize_file', file);
+    await addLink(link, record, false);
+    await addLink(link, record, false);
+    await assert.rejects(addLink(otherLink, another, false), { code: '22023' });
+    await addLink(otherLink, another, true);
+    await assert.rejects(addLink(randomUUID(), record, false), { code: '23505' });
+    await assert.rejects(sql("select mb_save_source_conflict($1,$2,$3,$4,'Different records',false)",
+      [note, record, link, otherLink]), { code: '23503' });
+    await assert.rejects(sql("select mb_delete_library_folder('type',$1,1)", [folder]), { code: '23503' });
+
+    await as(bob);
+    assert.equal((await catalog()).documents.length, 0);
+    assert.deepEqual(await resolveDownload(file), []);
+    await assert.rejects(addLink(randomUUID(), record, true), { code: 'P0002' });
+    await as(null);
+    await assert.rejects(catalog(), { code: '42501' });
+    await assert.rejects(reserveDocument(), { code: '42501' });
+
+    await as(owner);
+    await update(1, false);
+    await update(2, true);
+    const [archived] = (await catalog()).documents;
+    assert.equal(archived.id, doc);
+    assert.equal(archived.file_id, file);
+    assert.equal(archived.resource_type_id, otherFolder);
+    assert.ok(archived.archived_at);
+    const sources = async rec => (await sql('select mb_record_sources($1) as result', [rec]))[0].result.links;
+    assert.equal((await sources(record))[0].question, 'Q1');
+    assert.equal((await sources(another))[0].page, 2);
+    await unlink(otherLink, another);
+    assert.deepEqual(await sources(another), []);
+    await assert.rejects(command('begin_file_delete', file), { code: '55000' });
+    assert.equal((await resolveDownload(file)).length, 1);
+  });
 });
 
 test('attachment validation applies the image and PDF limits before upload', () => {
