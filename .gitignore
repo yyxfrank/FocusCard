@@ -108,3 +108,5 @@ tests/browser/*
 !tests/browser/mistake-review.mjs
 
 screenshots/*
+
+tasks.md
