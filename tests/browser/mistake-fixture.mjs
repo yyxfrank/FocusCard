@@ -208,6 +208,11 @@ function execute(tx, { pathname, searchParams: params }, body) {
     case '/rest/v1/rpc/mb_search_pattern_evidence':
       return tx.query('select mb_search_pattern_evidence($1,$2,$3,$4) as scalar_result',
         [body.p_pattern, JSON.stringify(body.p_filters), body.p_before, body.p_before_id]);
+    case '/rest/v1/rpc/mb_knowledge_gaps':
+      return tx.query('select mb_knowledge_gaps($1) as scalar_result', [JSON.stringify(body.p_filters ?? {})]);
+    case '/rest/v1/rpc/mb_search_knowledge_gap':
+      return tx.query('select mb_search_knowledge_gap($1,$2,$3,$4) as scalar_result',
+        [body.p_tag, JSON.stringify(body.p_filters ?? {}), body.p_before, body.p_before_id]);
     case '/rest/v1/rpc/mb_write_occurrence':
       return tx.query('select mb_write_occurrence($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) as scalar_result', [
         body.p_record_id, body.p_record_revision, body.p_occurrence_id, body.p_occurrence_revision, body.p_request_id,

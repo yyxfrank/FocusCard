@@ -229,6 +229,33 @@ export function createMistakeRecordsApi(client, userId) {
       return data;
     },
 
+    async knowledgeGaps(filters, signal) {
+      const query = client.rpc('mb_knowledge_gaps', { p_filters: filters })
+        .abortSignal(withTimeout(signal));
+      const { data } = await run(query, signal);
+      if (!['gaps', 'tags', 'years', 'courses'].every(key => Array.isArray(data?.[key]))
+        || data.tags.some(tag => typeof tag !== 'string')
+        || data.gaps.some(gap => typeof gap.tag !== 'string' || !Number.isSafeInteger(gap.record_count)
+          || !['repeated', 'single'].includes(gap.status)
+          || !Array.isArray(gap.years) || !Array.isArray(gap.courses))) {
+        throw new Error('Invalid Knowledge Gaps');
+      }
+      return data;
+    },
+
+    async searchKnowledgeGap(tag, filters, cursor, signal) {
+      const query = client.rpc('mb_search_knowledge_gap', {
+        p_tag: tag, p_filters: filters,
+        p_before: cursor?.captured_at ?? null, p_before_id: cursor?.id ?? null,
+      }).abortSignal(withTimeout(signal));
+      const { data } = await run(query, signal);
+      if (!Array.isArray(data?.rows) || !Number.isSafeInteger(data.count) || typeof data.hasMore !== 'boolean'
+        || data.rows.some(row => row.user_id !== userId || !Array.isArray(row.occurrences))) {
+        throw new Error('Invalid Knowledge Gap records');
+      }
+      return data;
+    },
+
     async writeOccurrence(record, draft, signal) {
       const query = client.rpc('mb_write_occurrence', {
         p_record_id: record.id, p_record_revision: draft.recordRevision,

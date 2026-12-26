@@ -1091,13 +1091,7 @@ idempotency and no cross-Pattern progress leakage.
 
 **Status: BLOCKED UNTIL USER CONFIRMATION**
 
-Before implementing scheduling, resolve and record: - Whether a
-historical mistake discovered after later mastery reopens the Pattern or
-allows reaffirmation of newer evidence. - Whether archive pauses review
-or only changes list visibility. - Whether to adopt/adjust proposed
-defaults: 7-day Applied→Retained delay, 1-day Partial retry, initial
-ease 2.5, 365-day ceiling, Pass/Partial/Fail mappings and rounding. -
-How exam timing and early practice should behave.
+Before implementing scheduling, read S4_Specification.md to guide the development.
 
 Do not encode unconfirmed policy assumptions.
 

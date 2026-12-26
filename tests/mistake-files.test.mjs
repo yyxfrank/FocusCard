@@ -1103,6 +1103,187 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     assert.deepEqual(await evidence(global), { rows: [], count: 0, total: 0, hasMore: false });
     assert.equal((await evidence(foreign)).count, 1);
   });
+
+  await t.test('groups Repeated Knowledge Gaps from record Tags with owner isolation and filtering', async () => {
+    await db.exec('reset role');
+    await db.exec(await readFile(new URL('202612260018_mistake_book_knowledge_gaps.sql', migrations), 'utf8'));
+    const [yearA, yearB, courseA, courseB, pattern1, pattern2, bobPattern,
+      r1, r2, r3, r4, r5, r6, bobRecord] = Array.from({ length: 14 }, () => randomUUID());
+    await sql(`insert into mb_years (id,user_id,name) values ($1,$2,'Gap Year A'), ($3,$2,'Gap Year B')`,
+      [yearA, alice, yearB]);
+    await sql(`insert into mb_courses (id,user_id,year_id,name) values
+      ($1,$2,$3,'Gap Course A'), ($4,$2,$5,'Gap Course B')`, [courseA, alice, yearA, courseB, yearB]);
+    await sql(`insert into mb_patterns (id,user_id,title) values
+      ($1,$2,'Gap Pattern A'), ($3,$2,'Gap Pattern B'), ($4,$5,'Bob Gap Pattern')`,
+    [pattern1, alice, pattern2, bobPattern, bob]);
+    await sql(`insert into mb_records (id,user_id,captured_text,published_at,captured_at,kind,workflow,archived_at,
+      course_id,academic_year_id,tags,question_source,source_text)
+      values
+        ($1,$8,'R1 vessel capture',now(),'2026-12-01T10:00:00Z','problem','inbox',null,$9,$10,
+          array[' Diffusion ','Thin Wall Pressure Vessels','diffusion'],'Vessel question source','Original source text'),
+        ($2,$8,'R2 diffusion capture',now(),'2026-12-02T10:00:00Z','concept','inbox',now(),$11,$12,
+          array['diffusion'],null,null),
+        ($3,$8,'R3 no occurrence capture',now(),'2026-12-03T10:00:00Z','problem','inbox',null,null,null,
+          array['diffusion'],null,null),
+        ($4,$8,'R4 all voided capture',now(),'2026-12-04T10:00:00Z','problem','inbox',null,null,null,
+          array['diffusion'],null,null),
+        ($5,$8,'R5 draft and voided capture',now(),'2026-12-05T10:00:00Z','problem','inbox',null,$9,null,
+          array['diffusion'],null,null),
+        ($6,$8,'R6 convolution capture',now(),'2026-12-06T10:00:00Z','concept','inbox',null,null,null,
+          array['Convolution','thin wall pressure vessels'],null,null),
+        ($7,$13,'Bob diffusion capture',now(),'2026-12-07T10:00:00Z','problem','inbox',null,null,null,
+          array['Diffusion'],null,null)`,
+    [r1, r2, r3, r4, r5, r6, bobRecord, alice, courseA, yearA, courseB, yearB, bob]);
+    await sql(`insert into mb_occurrences
+      (id,user_id,record_id,observed_at,wrong_step,evidence,category,cause,correction,pattern_id,confirmed_at,voided_at)
+      values
+        (gen_random_uuid(),$1,$2,'2026-12-01T10:00:00Z','Wrong thin-wall assumption','Evidence A',
+          'condition_omission','Cause A','Correction A',$9,now(),null),
+        (gen_random_uuid(),$1,$2,'2026-12-01T10:05:00Z','Sign slip','Evidence B',
+          'execution_error','Cause B','Correction B',$10,now(),null),
+        (gen_random_uuid(),$1,$3,'2026-12-02T10:00:00Z','Wrong diffusion boundary condition','Evidence C',
+          'execution_error','Cause C','Correction C',$10,now(),null),
+        (gen_random_uuid(),$1,$4,'2026-12-04T10:00:00Z','Voided error','Evidence D',
+          'reasoning_error','Cause D','Correction D',$9,now(),now()),
+        (gen_random_uuid(),$1,$5,'2026-12-05T10:00:00Z','Voided old error','Evidence E',
+          'retrieval_failure','Cause E','Correction E',$10,now(),now()),
+        (gen_random_uuid(),$1,$5,'2026-12-05T10:10:00Z','Draft diffusion error','Evidence F',
+          null,null,null,null,null,null),
+        (gen_random_uuid(),$1,$6,'2026-12-06T10:00:00Z','Convolution interpretation','Evidence G',
+          'knowledge_gap','Cause G','Correction G',$10,now(),null),
+        (gen_random_uuid(),$7,$8,'2026-12-07T10:00:00Z','Bob error','Evidence H',
+          'retrieval_failure','Cause H','Correction H',$11,now(),null)`,
+    [alice, r1, r2, r4, r5, r6, bob, bobRecord, pattern1, pattern2, bobPattern]);
+    await sql(`update mb_records set workflow = 'complete' where id in ($1, $2, $3, $4)`,
+      [r1, r2, r6, bobRecord]);
+    await sql(`update mb_records set workflow = 'analysing' where id = $1`, [r5]);
+
+    await as(alice);
+    const gaps = async (filters = {}) => (await sql('select mb_knowledge_gaps($1::jsonb) as result', [JSON.stringify(filters)]))[0].result;
+    const gap = (result, tag) => result.gaps.find(item => item.tag === tag);
+    const detail = async (tag, filters = {}, cursor = null) =>
+      (await sql('select mb_search_knowledge_gap($1,$2::jsonb,$3,$4) as result',
+        [tag, JSON.stringify(filters), cursor?.captured_at ?? null, cursor?.id ?? null]))[0].result;
+
+    const all = await gaps();
+    assert.deepEqual(Object.keys(all).sort(), ['courses', 'gaps', 'tags', 'years']);
+    assert.equal(gap(all, 'diffusion').record_count, 4);
+    assert.equal(gap(all, 'diffusion').status, 'repeated');
+    assert.equal(new Date(gap(all, 'diffusion').latest_captured_at).toISOString(), '2026-12-05T10:00:00.000Z');
+    assert.deepEqual(gap(all, 'diffusion').years, ['Gap Year A', 'Gap Year B']);
+    assert.deepEqual(gap(all, 'diffusion').courses, ['Gap Course A', 'Gap Course B']);
+    assert.equal(gap(all, 'diffusion').has_unassigned_year, true);
+    assert.equal(gap(all, 'diffusion').has_unassigned_course, true);
+    assert.deepEqual([gap(all, 'thin wall pressure vessels').record_count, gap(all, 'thin wall pressure vessels').status],
+      [2, 'repeated']);
+    assert.deepEqual(gap(all, 'thin wall pressure vessels').years, ['Gap Year A']);
+    assert.equal(gap(all, 'thin wall pressure vessels').has_unassigned_year, true);
+    assert.deepEqual(gap(all, 'thin wall pressure vessels').courses, ['Gap Course A']);
+    assert.equal(gap(all, 'thin wall pressure vessels').has_unassigned_course, true);
+    assert.deepEqual([gap(all, 'convolution').record_count, gap(all, 'convolution').status,
+      gap(all, 'convolution').years, gap(all, 'convolution').courses], [1, 'single', [], []]);
+    assert.ok(all.tags.includes('diffusion') && all.tags.includes('thin wall pressure vessels')
+      && all.tags.includes('convolution'));
+    assert.equal(new Set(all.tags).size, all.tags.length);
+    assert.ok(all.tags.every(tag => tag === tag.trim().toLowerCase()));
+
+    const yearAFiltered = await gaps({ year: yearA });
+    assert.deepEqual([gap(yearAFiltered, 'diffusion').record_count, gap(yearAFiltered, 'thin wall pressure vessels').record_count],
+      [2, 1]);
+    assert.equal(gap(yearAFiltered, 'convolution'), undefined);
+    const courseBFiltered = await gaps({ course: courseB });
+    assert.equal(gap(courseBFiltered, 'diffusion').record_count, 1);
+    const tagFiltered = await gaps({ tag: ' Thin Wall Pressure Vessels ' });
+    assert.deepEqual(tagFiltered.gaps.map(item => [item.tag, item.record_count]), [['thin wall pressure vessels', 2]]);
+    assert.deepEqual([gap(await gaps({ kind: 'concept' }), 'diffusion').record_count,
+      gap(await gaps({ kind: 'concept' }), 'convolution').record_count], [1, 1]);
+    const categoryFiltered = await gaps({ category: 'condition_omission' });
+    assert.deepEqual([gap(categoryFiltered, 'diffusion').record_count, gap(categoryFiltered, 'thin wall pressure vessels').record_count],
+      [1, 1]);
+    const executionFiltered = await gaps({ category: 'execution_error' });
+    assert.deepEqual([gap(executionFiltered, 'diffusion').record_count, gap(executionFiltered, 'thin wall pressure vessels').record_count],
+      [2, 1]);
+    const textOccurrence = await gaps({ text: 'Convolution interpretation' });
+    assert.deepEqual([gap(textOccurrence, 'convolution').record_count, gap(textOccurrence, 'thin wall pressure vessels').record_count],
+      [1, 1]);
+    assert.equal(gap(textOccurrence, 'diffusion'), undefined);
+    const textTag = await gaps({ text: 'diffusion' });
+    assert.deepEqual([gap(textTag, 'diffusion').record_count, gap(textTag, 'thin wall pressure vessels').record_count],
+      [4, 1]);
+    const dateFiltered = await gaps({ from: '2026-12-01T10:00:00Z', until: '2026-12-02T10:00:00Z' });
+    assert.deepEqual([gap(dateFiltered, 'diffusion').record_count, gap(dateFiltered, 'thin wall pressure vessels').record_count],
+      [1, 1]);
+    const combined = await gaps({ course: courseA, tag: 'diffusion', from: '2026-12-02T00:00:00Z' });
+    assert.deepEqual(combined.gaps.map(item => [item.tag, item.record_count]), [['diffusion', 1]]);
+
+    const diffusionDetail = await detail(' Diffusion ');
+    assert.equal(diffusionDetail.count, 4);
+    assert.equal(diffusionDetail.hasMore, false);
+    assert.deepEqual(diffusionDetail.rows.map(row => row.id), [r5, r3, r2, r1]);
+    assert.deepEqual(diffusionDetail.rows.map(row => row.workflow), ['analysing', 'inbox', 'complete', 'complete']);
+    assert.equal(diffusionDetail.rows.find(row => row.id === r2).archived_at !== null, true);
+    assert.equal(diffusionDetail.rows.find(row => row.id === r3).occurrences.length, 0);
+    const r5Row = diffusionDetail.rows.find(row => row.id === r5);
+    assert.deepEqual(r5Row.occurrences.map(item => item.wrong_step), ['Draft diffusion error']);
+    const r1Row = diffusionDetail.rows.find(row => row.id === r1);
+    assert.deepEqual(r1Row.occurrences.map(item => [item.pattern_title, item.category]),
+      [['Gap Pattern A', 'condition_omission'], ['Gap Pattern B', 'execution_error']]);
+    assert.equal(r1Row.question_source, 'Vessel question source');
+    assert.equal(r1Row.source_text, 'Original source text');
+    assert.equal(diffusionDetail.rows.find(row => row.id === r2).occurrences[0].pattern_title, 'Gap Pattern B');
+
+    const categoryDetail = await detail('diffusion', { category: 'condition_omission' });
+    assert.deepEqual([categoryDetail.count, categoryDetail.rows.map(row => row.id)], [1, [r1]]);
+    assert.deepEqual(categoryDetail.rows[0].occurrences.map(item => [item.category, item.matches_filter]),
+      [['condition_omission', true], ['execution_error', false]]);
+    const bothExecution = await detail('diffusion', { category: 'execution_error' });
+    assert.deepEqual([bothExecution.count, bothExecution.rows.map(row => row.id)], [2, [r2, r1]]);
+    const textDetail = await detail('diffusion', { text: 'boundary condition' });
+    assert.deepEqual([textDetail.count, textDetail.rows.map(row => row.id),
+      textDetail.rows[0].occurrences.map(item => item.matches_filter)], [1, [r2], [true]]);
+    const recordTextDetail = await detail('diffusion', { text: 'R3 no occurrence' });
+    assert.deepEqual([recordTextDetail.count, recordTextDetail.rows.map(row => row.id),
+      recordTextDetail.rows[0].occurrences], [1, [r3], []]);
+    const thinWallRecordDetail = await detail('thin wall pressure vessels', { text: 'diffusion' });
+    assert.deepEqual([thinWallRecordDetail.count, thinWallRecordDetail.rows.map(row => row.id),
+      thinWallRecordDetail.rows[0].occurrences.map(item => item.matches_filter)], [1, [r1], [true, true]]);
+
+    await assert.rejects(gaps({ unknown: 'value' }), { code: '22023' });
+    await assert.rejects(gaps({ category: 'bad' }), { code: '22023' });
+    await assert.rejects(gaps({ year: 'not-a-uuid' }), { code: '22023' });
+    await assert.rejects(gaps({ from: 'not-a-date' }), { code: '22023' });
+    await assert.rejects(gaps({ from: '2026-12-02T00:00:00Z', until: '2026-12-01T00:00:00Z' }), { code: '22023' });
+    await assert.rejects(gaps([]), { code: '22023' });
+    await assert.rejects(detail('   '), { code: '22023' });
+    await assert.rejects(sql("select mb_search_knowledge_gap('diffusion','{}'::jsonb,now(),null)"), { code: '22023' });
+    await assert.rejects(detail('diffusion', { tag: 'convolution' }), { code: '22023' });
+    await assert.rejects(detail('diffusion', { kind: 'invalid' }), { code: '22023' });
+
+    await db.exec('reset role');
+    await sql(`insert into mb_records (id,user_id,captured_text,published_at,captured_at,kind,workflow,tags)
+      select gen_random_uuid(), $1, 'Page ' || n, now(),
+        '2026-10-01T00:00:00Z'::timestamptz + make_interval(secs => n / 2), 'problem', 'inbox', array['pagination gap']
+      from generate_series(1, 52) n`, [alice]);
+    await as(alice);
+    const firstPage = await detail('pagination gap');
+    const secondPage = await detail('pagination gap', {}, firstPage.rows.at(-1));
+    assert.deepEqual([firstPage.count, firstPage.rows.length, firstPage.hasMore,
+      secondPage.count, secondPage.rows.length, secondPage.hasMore], [52, 50, true, 52, 2, false]);
+    const pagedIds = [...firstPage.rows, ...secondPage.rows].map(row => row.id);
+    assert.equal(new Set(pagedIds).size, 52);
+
+    await as(bob);
+    const bobGaps = await gaps();
+    assert.deepEqual([gap(bobGaps, 'diffusion').record_count, gap(bobGaps, 'diffusion').status], [1, 'single']);
+    assert.equal(gap(bobGaps, 'thin wall pressure vessels'), undefined);
+    assert.ok(bobGaps.tags.includes('diffusion') && !bobGaps.tags.includes('thin wall pressure vessels'));
+    const bobDetail = await detail('diffusion');
+    assert.deepEqual([bobDetail.count, bobDetail.rows.map(row => row.id)], [1, [bobRecord]]);
+    const foreignDetail = await detail('thin wall pressure vessels');
+    assert.deepEqual([foreignDetail.count, foreignDetail.rows], [0, []]);
+    await as(alice);
+    assert.equal((await detail('diffusion')).count, 4);
+  });
 });
 
 test('attachment validation applies the image and PDF limits before upload', () => {
