@@ -592,7 +592,9 @@ implementation changes.
 
 ### S2.2 --- Image capture and evidence management
 
-**Status: AWAITING USER VERIFICATION**
+**Status: DONE**
+
+The user confirmed acceptance. The S2.2 implementation is in `5fa7dbf`.
 
 **Implementation.** Quick Capture accepts pasted, dropped and selected
 PNG, JPEG and WebP images. Multiple images share one record by default.
@@ -661,7 +663,7 @@ owner-only; switching accounts clears private previews.
 
 ### S2.3 --- Course Library and source linking
 
-**Status: NOT STARTED**
+**Status: IN PROGRESS**
 
 **Goal:** Make course materials reusable evidence, not duplicate
 attachments.
