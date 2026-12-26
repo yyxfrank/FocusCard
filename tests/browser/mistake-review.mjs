@@ -251,4 +251,152 @@ test('Subject Review shows an image-only question and reveals working after the 
   await page.getByText('Set the initial state first.', { exact: true }).waitFor();
   await button(page, 'Familiar').click();
   await page.getByRole('heading', { name: 'Session complete' }).waitFor();
+  await button(page, 'Inbox').click();
+  await page.getByRole('button', { name: /Image capture \(1\)/ }).click();
+  await page.getByText('Review history', { exact: true }).click();
+  await page.getByText('Scheduled review · Familiar', { exact: true }).click();
+  await page.getByText('I checked the starting state before doing the calculation.', { exact: true }).waitFor();
+  await page.getByText('Images: Question.png (question), Working.png (attempt)', { exact: true }).waitFor();
+  await button(page, 'Check initialization').click();
+  await page.getByText('Review history', { exact: true }).click();
+  await page.getByText('No review history yet.', { exact: true }).waitFor();
+});
+
+test('Review history preserves material, and only a genuinely new direct mistake requests reassessment', async t => {
+  const { db, addAccount, openPage } = await startApp(t);
+  const owner = await addAccount('reassessment_owner');
+  const stranger = await addAccount('reassessment_other');
+  const user = owner.user.id;
+  const year = crypto.randomUUID();
+  const course = crypto.randomUUID();
+  const pattern = crypto.randomUUID();
+  const unrelated = crypto.randomUUID();
+  const exampleRecord = crypto.randomUUID();
+  const example = crypto.randomUUID();
+  const [old, fresh] = [crypto.randomUUID(), crypto.randomUUID()];
+  const retainedAt = new Date(Date.now() - 2 * 86_400_000).toISOString();
+  await db.query("insert into mb_years (id,user_id,name) values ($1,$2,'2026')", [year, user]);
+  await db.query("insert into mb_courses (id,user_id,year_id,name) values ($1,$2,$3,'Control')", [course, user, year]);
+  await db.query(`insert into mb_patterns (id,user_id,title) values ($1,$3,'Initial conditions'),($2,$3,'Unrelated Pattern')`,
+    [pattern, unrelated, user]);
+  await db.query(`insert into mb_records (id,user_id,captured_text,published_at,kind,course_id) values
+    ($1,$4,'Original example at review',now(),'problem',$5),($2,$4,'Late-discovered old mistake',now(),'problem',$5),
+    ($3,$4,'Genuine new mistake',now(),'problem',$5)`, [exampleRecord, old, fresh, user, course]);
+  await db.query(`insert into mb_occurrences (id,user_id,record_id,observed_at,wrong_step,evidence,category,cause,correction,pattern_id,confirmed_at)
+    values ($1,$2,$3,$4,'Skipped initial state','Working','reasoning_error','Cause','Correction',$5,$4)`,
+    [example, user, exampleRecord, retainedAt, pattern]);
+  await db.query(`insert into mb_review_targets (user_id,pattern_id,mastery,applied_at,due_at,interval_days,ease_factor)
+    values ($1,$2,'retained',$4::timestamptz-interval '3 days',now()+interval '6 days',8,2.5),
+      ($1,$3,'retained',$4::timestamptz-interval '3 days',now()+interval '6 days',8,2.5)`, [user, pattern, unrelated, retainedAt]);
+  const { rows: [source] } = await db.query(`select r.revision as record_revision, o.revision as occurrence_revision
+    from mb_records r join mb_occurrences o on o.record_id=r.id where o.id=$1`, [example]);
+  const previous = { example_id: example, example_revision: source.occurrence_revision,
+    example_record_revision: source.record_revision, answer: 'Previously submitted retention evidence' };
+  await db.query(`insert into mb_review_attempts (user_id,request_id,session_id,kind,target_id,attempt_no,mode,rating,submitted_at,input,result)
+    values ($1,gen_random_uuid(),gen_random_uuid(),'pattern',$2,1,'scheduled','Familiar',$3,$4,
+      jsonb_build_object('mastery_before','applied','mastery','retained','interval_days',8,'ease_factor',2.5,'due_at',now()+interval '6 days'))`,
+    [user, pattern, retainedAt, previous]);
+  await db.query("update mb_records set question_md='Edited question after review' where id=$1", [exampleRecord]);
+
+  const page = await openPage('/?view=mistake-book', owner, { timezoneId: 'UTC' });
+  const saved = async id => (await db.query(`select revision,mastery,interval_days,ease_factor,applied_at,due_at
+    from mb_review_targets where user_id=$1 and target_id=$2`, [user, id])).rows[0];
+  const original = await saved(pattern);
+  const untouched = await saved(unrelated);
+  const utcInput = days => new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 16);
+  async function diagnose(label, observation, asDraft = false) {
+    await button(page, 'Inbox').click();
+    await page.getByRole('region', { name: 'Inbox' }).getByRole('button', { name: new RegExp(label) }).click();
+    await button(page, 'Add mistake instance').click();
+    const editor = page.getByRole('form', { name: 'Mistake instance draft' });
+    await editor.getByLabel('First wrong step or belief').fill('I used an incorrect initial state.');
+    await editor.getByLabel('Evidence', { exact: true }).fill('The first line used the wrong value.');
+    await editor.getByRole('combobox', { name: 'Error category', exact: true }).selectOption('reasoning_error');
+    await editor.getByLabel('Cause', { exact: true }).fill('I skipped the initial conditions.');
+    await editor.getByLabel('Corrected reasoning', { exact: true }).fill('Write the initial state before solving.');
+    await editor.getByLabel('When the mistake happened').fill(observation);
+    if (asDraft) {
+      await button(editor, 'Save mistake instance draft').click();
+      await button(page, 'Edit mistake instance draft').click();
+      assert.equal(await editor.getByLabel('When the mistake happened').inputValue(), observation);
+      await editor.getByLabel('When the mistake happened').fill('');
+    }
+    await editor.getByLabel('Primary Pattern').selectOption(pattern);
+    await button(editor, 'Confirm mistake instance').click();
+    await page.getByText('Mistake instance confirmed.', { exact: true }).waitFor();
+  }
+
+  await diagnose('Late-discovered old mistake', utcInput(20));
+  assert.deepEqual(await saved(pattern), original);
+  assert.equal((await db.query('select count(*)::int as count from mb_review_reassessments')).rows[0].count, 0);
+  await button(page, 'Back to Inbox').click();
+  await diagnose('Genuine new mistake', utcInput(20), true);
+  const reassessed = await saved(pattern);
+  assert.ok(reassessed.due_at < original.due_at);
+  assert.deepEqual({ ...reassessed, due_at: original.due_at, revision: original.revision }, original);
+  assert.equal(reassessed.revision, original.revision + 1);
+  assert.deepEqual(await saved(unrelated), untouched);
+  const { rows: [event] } = await db.query('select * from mb_review_reassessments');
+  assert.equal(event.record_id, fresh);
+  assert.equal(event.pattern_id, pattern);
+  assert.equal(await saved(event.occurrence_id), undefined);
+
+  await page.getByText('Review history', { exact: true }).click();
+  await page.getByText('No review history yet.', { exact: true }).waitFor();
+  await button(page, 'Initial conditions').click();
+  await page.getByText('Review history', { exact: true }).click();
+  await page.getByText('Reassessment pending.', { exact: true }).waitFor();
+  await page.getByText('Scheduled review · Familiar', { exact: true }).click();
+  await page.getByText('Previously submitted retention evidence', { exact: true }).waitFor();
+  const historyEntries = page.getByRole('list', { name: 'Review history entries' });
+  await historyEntries.getByText('Original example at review', { exact: true }).waitFor();
+  assert.equal(await historyEntries.getByText('Edited question after review', { exact: true }).count(), 0);
+  await page.getByText('Reassessment requested', { exact: true }).click();
+  await button(page, 'Open causing record').waitFor();
+
+  const forUser = (id, job) => db.transaction(async tx => {
+    await tx.exec('set local role authenticated');
+    await tx.query("select set_config('request.jwt.claim.sub',$1,true)", [id]);
+    return job(tx);
+  });
+  const history = (id, kind, target, at = null, type = null, entry = null) => forUser(id, async tx =>
+    (await tx.query('select mb_review_history($1,$2,$3,$4,$5) as result', [kind, target, at, type, entry])).rows[0].result);
+  assert.deepEqual((await history(stranger.user.id, 'pattern', pattern)).entries, []);
+  assert.deepEqual((await history(user, 'occurrence', event.occurrence_id)).entries, []);
+
+  await button(page, 'Review').click();
+  await button(page, 'Start scheduled review').click();
+  await page.getByText('Due for reassessment after a new mistake.', { exact: true }).waitFor();
+  page.once('dialog', dialog => dialog.accept());
+  await button(page, 'End session').click();
+
+  const { rows: sourceRows } = await forUser(user, tx => tx.query("select mb_review_queue('pattern',null,false,gen_random_uuid()) as items"));
+  const item = sourceRows[0].items.find(row => row.target_id === pattern);
+  const request = {
+    request_id: crypto.randomUUID(), session_id: crypto.randomUUID(), kind: 'pattern', target_id: pattern, course_id: null,
+    attempt_no: 1, mode: 'scheduled', rating: 'Unfamiliar', answer: 'Injected insert failure', assessment: { met: false },
+    example_id: item.example_id, example_revision: item.example_revision, example_record_revision: item.example_record_revision,
+    content_revision: item.content_revision, schedule_revision: item.schedule_revision,
+  };
+  const write = input => db.transaction(async tx => {
+    await tx.exec('set local role service_role');
+    return (await tx.query('select mb_submit_review_rating($1,$2,$3,$4,$5) as result',
+      [user, input, item.schedule_revision, 10, 2.5])).rows[0].result;
+  });
+  await db.exec("alter table mb_review_attempts add constraint force_review_insert_failure check (input->>'answer' <> 'Injected insert failure')");
+  await assert.rejects(write(request), { code: '23514' });
+  assert.deepEqual(await saved(pattern), reassessed);
+  assert.equal((await history(user, 'pattern', pattern)).entries.length, 2);
+  const success = { ...request, answer: 'I can only partly explain the check.' };
+  const competing = { ...success, request_id: crypto.randomUUID(), session_id: crypto.randomUUID() };
+  const results = await Promise.allSettled([write(success), write(competing)]);
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+  assert.match(results.find(result => result.status === 'rejected').reason.message, /not due|schedule changed/);
+  const winner = results[0].status === 'fulfilled' ? success : competing;
+  assert.deepEqual(await write(winner), results.find(result => result.status === 'fulfilled').value);
+  const pageOfHistory = await history(user, 'pattern', pattern);
+  assert.equal(pageOfHistory.entries.length, 3);
+  assert.equal(pageOfHistory.reassessment_pending, false);
+  const newest = pageOfHistory.entries[0];
+  assert.equal((await history(user, 'pattern', pattern, newest.at, newest.type, newest.id)).entries.length, 2);
 });

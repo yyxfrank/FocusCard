@@ -1124,7 +1124,9 @@ Course table.
 
 ### S4.1 --- Complete manual review workflow
 
-**Status: AWAITING USER VERIFICATION**
+**Status: DONE**
+
+The user confirmed manual acceptance. The implementation is committed in `fefca22`.
 
 **Implementation.** Home's mistake review action opens Pattern Review and
 Subject Review. Pattern review deduplicates all directly evidenced Patterns,
@@ -1150,8 +1152,8 @@ The build reported the existing large-chunk warning. This Edge/Playwright
 command passed 15 tests using local Vite and PGlite with a simulated
 Supabase gateway. Review coverage includes stale revisions, already-due
 archive and image-only questions whose working stays hidden until reveal.
-Hosted migration, Edge deployment and
-real elapsed retention remain for manual verification. S4.2 has not started.
+Hosted migration, Edge deployment and elapsed retention were outside those
+automated checks.
 
 ```powershell
 $env:NODE_PATH="$env:USERPROFILE/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules"
@@ -1183,7 +1185,50 @@ appropriate evidence; linked evidence has no effect on progress.
 
 ### S4.2 --- Atomic attempts, history and reassessment
 
-**Status: NOT STARTED**
+**Status: AWAITING USER VERIFICATION**
+
+**Implementation.** Pattern Detail and each confirmed mistake instance
+show their own review history. New attempts retain the reviewed material,
+submitted answer, evidence and SRS values at the time of review. Attempts
+from S4.1 retain their existing answers and schedules. Confirmation records
+the mistake's observation time. A direct mistake occurring after the
+Pattern reached Retained creates one reassessment event and makes the
+existing target due while preserving mastery, ease and interval. An earlier
+observation or a membership correction preserves the existing schedule.
+
+**Setup for manual verification.** Apply
+`202612260022_mistake_book_review_history.sql` after `202612260021`.
+Open **Review history** on a Pattern and on a confirmed mistake instance.
+For a retained Pattern, confirm an older mistake with its actual observation
+time, then confirm a genuinely new mistake. Check the new reassessment entry,
+the Pattern's due review and the new Occurrence's independent Subject Review.
+
+**Migration fix.** The initial hosted push failed with SQLSTATE 42501 when
+replacing `mb_private.write_occurrence`. Migration 022 now temporarily
+grants the migration role membership in `mb_record_writer` for that
+replacement and revokes it within the transaction. The non-superuser
+upgrade test in `node --test tests/mistake-files.test.mjs` checks that
+the function owner, security mode and access grants are preserved.
+
+The regression run also exposed duplicate rows after **Refresh All Records**.
+Refresh now replaces the first page, and the existing Record Detail test
+checks the row count after refresh.
+
+**Local verification.** The Edge/Playwright command below passed 18 tests
+using Vite and PGlite. It covered archive and restore, independent histories,
+historical versus new observations, request replay and stale or failed
+submissions. `node --test focuscards-web/src/utils/srsEngine.test.js` passed
+21 tests. `npm.cmd --prefix focuscards-web run lint`,
+`npm.cmd --prefix focuscards-web run build`, and `git diff --check` passed.
+Build reported the existing chunk size warning and an asset timing notice.
+Hosted migration and concurrent hosted submissions remain unverified.
+S4.3 has not started.
+
+```powershell
+$env:NODE_PATH="$env:USERPROFILE/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules"
+$env:BROWSER_CHANNEL='msedge'
+node --test --test-concurrency=1 tests/browser/mistake-review.mjs tests/browser/mistake-detail.mjs tests/browser/mistake-patterns.mjs
+```
 
 **Goal:** Make review submissions auditable, retry-safe and consistent
 under concurrency.

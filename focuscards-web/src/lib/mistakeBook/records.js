@@ -204,6 +204,15 @@ export function createMistakeRecordsApi(client, userId) {
       return data;
     },
 
+    async reviewHistory(kind, id, cursor, signal) {
+      const query = client.rpc('mb_review_history', { p_kind: kind, p_target: id,
+        p_before_at: cursor?.at ?? null, p_before_type: cursor?.type ?? null, p_before_id: cursor?.id ?? null,
+      }).abortSignal(withTimeout(signal));
+      const { data } = await run(query, signal);
+      if (!Array.isArray(data?.entries) || typeof data.has_more !== 'boolean') throw new Error('Invalid review history');
+      return data;
+    },
+
     async savePattern(id, revision, draft, signal) {
       const query = client.rpc('mb_save_pattern', {
         p_id: id, p_expected_revision: revision ?? null, p_title: draft.title,

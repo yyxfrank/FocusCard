@@ -425,8 +425,12 @@ test('Mistake Book record detail', async t => {
       (id, user_id, captured_text, published_at, note, source_text, capture_reason)
       values (gen_random_uuid(), $1, 'Historical record', now(), 'Personal note', E'Quoted source\\nSecond line', 'guess')
       returning id`, [alice.user.id]);
-    await page.getByRole('region', { name: 'All Records' }).getByRole('button', { name: 'Refresh All Records' }).click();
-    await page.getByRole('button', { name: /Historical record/ }).click();
+    const allRecords = page.getByRole('region', { name: 'All Records' });
+    await allRecords.getByRole('button', { name: 'Refresh All Records' }).click();
+    const historicalRecord = allRecords.getByRole('button', { name: /Historical record/ });
+    await historicalRecord.waitFor();
+    assert.equal(await allRecords.getByRole('listitem').count(), 2);
+    await historicalRecord.click();
     const type = page.getByRole('combobox', { name: 'Type', exact: true });
     assert.equal(await type.inputValue(), '');
     assert.equal(await page.getByRole('combobox', { name: 'Initial error type', exact: true }).count(), 0);

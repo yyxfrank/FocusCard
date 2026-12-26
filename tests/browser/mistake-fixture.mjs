@@ -228,6 +228,9 @@ export async function startApp(t, { enabled = true } = {}) {
 // persistence, workflow, idempotency and ownership checks under authenticated.
 function execute(tx, { pathname, searchParams: params }, body) {
   switch (pathname) {
+    case '/rest/v1/rpc/mb_review_history':
+      return tx.query('select mb_review_history($1,$2,$3,$4,$5) as scalar_result',
+        [body.p_kind, body.p_target, body.p_before_at, body.p_before_type, body.p_before_id]);
     case '/rest/v1/rpc/mb_review_queue':
       return tx.query('select mb_review_queue($1,$2,$3,$4,$5,$6,$7) as scalar_result',
         [body.p_kind, body.p_course, body.p_practice, body.p_session, body.p_text, body.p_after_due, body.p_after_target]);

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import PatternEvidence from './PatternEvidence.jsx';
+import ReviewHistory from './ReviewHistory.jsx';
 
 const input = 'mt-1 block w-full rounded-md border border-gray-300 bg-white px-2 py-1.5 dark:border-gray-600 dark:bg-gray-900';
 const button = 'rounded-md border border-gray-300 px-3 py-1.5 disabled:opacity-50 dark:border-gray-600';
@@ -171,6 +172,7 @@ export default function Patterns({ api, target, openPattern, openRecord, onBusyC
               { ...pattern, retired_at: !pattern.retired_at }, signal), pattern.retired_at ? 'Pattern restored.' : 'Pattern retired.');
           }}>{pattern.retired_at ? 'Restore Pattern' : 'Retire Pattern'}</button>
         </div>
+        <ReviewHistory key={pattern.id} api={api} kind="pattern" target={pattern.id} openRecord={openRecord} />
       </div>
     </>}
     {catalog && target === 'evidence' && <label className="block">Search by Pattern

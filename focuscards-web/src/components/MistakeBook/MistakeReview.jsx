@@ -101,6 +101,7 @@ function ReviewItem({ item, mode, files, busy, pending, save }) {
     <section className={panel} aria-label="Review question">
       <h2 className="text-lg font-semibold">{item.kind === 'pattern' ? 'Pattern recall' : 'Original question'}</h2>
       {mode === 'practice' && <p>Early practice</p>}
+      {mode === 'scheduled' && first && item.reassessment_pending && <p role="status">Due for reassessment after a new mistake.</p>}
       {!first && <p role="status">Retry · attempt {item.attempt}</p>}
       {formalPattern && <p>{criteria[item.mastery]}</p>}
       {transfer && !ready && !revealed && <details className="rounded-md border border-gray-200 p-3 dark:border-gray-600">

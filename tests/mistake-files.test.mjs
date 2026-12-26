@@ -1434,6 +1434,34 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     assert.equal((await history(o1)).length, 3);
     assert.deepEqual([(await counts(patternA))[0], (await counts(patternB))[0], (await counts(newPatternId))[0]], [1, 1, 1]);
   });
+
+  await t.test('review history upgrades the writer-owned command as a non-superuser', async () => {
+    await db.exec('reset role');
+    await db.exec(await readFile(new URL('202612260021_mistake_book_review.sql', migrations), 'utf8'));
+    // Model a migration role that administers the writer but does not inherit it.
+    await db.exec(`create role review_migrator nosuperuser inherit;
+      grant mb_record_writer to review_migrator with admin true, inherit false, set false;
+      grant usage, create on schema public, mb_private to review_migrator;
+      grant usage on schema auth to review_migrator;
+      grant references on auth.users, mb_records, mb_patterns, mb_occurrences to review_migrator;
+      grant select on mb_records, mb_patterns, mb_occurrences, mb_years, mb_courses to review_migrator;
+      grant trigger on mb_occurrences to review_migrator;
+      grant update (observed_at) on mb_occurrences to review_migrator with grant option;
+      alter table mb_review_attempts owner to review_migrator;
+      alter view mb_private.reviewable_targets owner to review_migrator;
+      set role review_migrator;`);
+    const writerRights = async () => (await sql(`select pg_get_userbyid(proowner) as owner, prosecdef,
+      pg_has_role(current_user, proowner, 'USAGE') as inherited, proacl::text as acl
+      from pg_proc where pronamespace = 'mb_private'::regnamespace and proname = 'write_occurrence'`))[0];
+    const before = await writerRights();
+    assert.equal(before.owner, 'mb_record_writer');
+    assert.equal(before.inherited, false);
+    const [command] = await sql(`select pg_get_functiondef(oid) as definition from pg_proc
+      where pronamespace = 'mb_private'::regnamespace and proname = 'write_occurrence'`);
+    await assert.rejects(db.exec(command.definition), { code: '42501', message: /must be owner of function write_occurrence/ });
+    await db.exec(await readFile(new URL('202612260022_mistake_book_review_history.sql', migrations), 'utf8'));
+    assert.deepEqual(await writerRights(), before);
+  });
 });
 
 test('attachment validation applies the image and PDF limits before upload', () => {

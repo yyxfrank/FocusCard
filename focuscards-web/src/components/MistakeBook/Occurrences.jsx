@@ -5,6 +5,7 @@ import { createMistakeLibraryApi, documentPath } from '../../lib/mistakeBook/lib
 import { errorCategories } from './classificationOptions.js';
 import ClassificationHelp from './ClassificationHelp.jsx';
 import { LibraryPdfActions } from './LibraryPdf.jsx';
+import ReviewHistory from './ReviewHistory.jsx';
 
 const control = 'mt-1 block w-full rounded-md border border-gray-300 bg-white p-2 text-sm dark:border-gray-600 dark:bg-gray-900';
 const button = 'rounded-md border border-gray-300 px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600';
@@ -26,6 +27,12 @@ const fieldHelp = {
 };
 const actionNames = { confirm: 'Confirmed', correct: 'Corrected', void: 'Voided' };
 const initialFields = item => Object.fromEntries([...diagnosisFields, ...ruleFields].map(([key]) => [key, item?.[key] ?? '']));
+
+function localObservationTime(value) {
+  const time = new Date(value);
+  if (!Number.isFinite(time.getTime())) return '';
+  return new Date(time.getTime() - time.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
 
 function RuleSection({ children, optional }) {
   return <details className="rounded border border-gray-200 p-2 dark:border-gray-700">
@@ -150,6 +157,8 @@ function CitationEditor({ citations, catalog, courseId, failure, setCitations })
 
 function OccurrenceEditor({ editor, recordRevision, patterns, catalog, courseId, catalogError, busy, save, close, onDirtyChange }) {
   const item = editor.item;
+  const storedTime = item?.observed_at ? localObservationTime(item.observed_at) : '';
+  const [observed, setObserved] = useState(storedTime);
   const [draft, setDraft] = useState(() => initialFields(item));
   const [citations, setCitations] = useState(() => (item?.sources ?? []).map(source => ({ ...source, key: crypto.randomUUID() })));
   const [pattern, setPattern] = useState('');
@@ -161,6 +170,7 @@ function OccurrenceEditor({ editor, recordRevision, patterns, catalog, courseId,
     document_id, page: page ? Number(page) : null, question: question ?? null, note: note ?? null,
   }));
   const dirty = JSON.stringify(draft) !== JSON.stringify(initialFields(item))
+    || observed !== storedTime
     || JSON.stringify(sources) !== JSON.stringify((item?.sources ?? []).map(({ document_id, page, question, note }) => ({ document_id, page, question, note })))
     || !!(pattern || title || reason);
 
@@ -174,7 +184,11 @@ function OccurrenceEditor({ editor, recordRevision, patterns, catalog, courseId,
   const canConfirm = correcting ? complete && !!reason.trim() : complete && !!pattern && (pattern !== 'new' || !!title.trim());
 
   function send(action) {
-    const payload = { id: editor.id, revision: item?.revision, action, fields: voiding ? {} : draft,
+    const fields = { ...draft };
+    if ((action === 'draft' || action === 'confirm') && observed !== storedTime) {
+      fields.observed_at = observed ? new Date(observed).toISOString() : null;
+    }
+    const payload = { id: editor.id, revision: item?.revision, action, fields: voiding ? {} : fields,
       sources: voiding ? [] : sources, patternId: action === 'confirm' && pattern !== 'new' ? pattern : null,
       patternTitle: action === 'confirm' && pattern === 'new' ? title.trim() : null, reason: reason.trim() || null };
     const input = JSON.stringify(payload);
@@ -217,6 +231,11 @@ function OccurrenceEditor({ editor, recordRevision, patterns, catalog, courseId,
         </RuleSection>
         <CitationEditor citations={citations} catalog={catalog} courseId={courseId} failure={catalogError} setCitations={setCitations} />
         {!correcting && <>
+          <label className="block">When the mistake happened
+            <input className={control} type="datetime-local" value={observed} max={localObservationTime(Date.now())}
+              onChange={event => setObserved(event.target.value)} />
+            <span className="mt-1 block text-xs text-gray-600 dark:text-gray-400">For a historical mistake, enter its original date and time. An empty field uses the record date.</span>
+          </label>
           <div><label htmlFor={`${heading}-pattern`} className="block">Primary Pattern</label>
           <select id={`${heading}-pattern`} className={control} value={pattern} onChange={event => {
             setPattern(event.target.value);
@@ -355,6 +374,7 @@ export default function Occurrences({ api, userId, record, disabled, save, finis
         <CitationList sources={item.sources} documents={documents} files={files} />
         <DiagnosisHistory entries={item.history} documents={documents} files={files} />
         <MembershipHistory entries={item.membership_history} />
+        {item.confirmed_at && <ReviewHistory api={api} kind="occurrence" target={item.id} />}
         {membershipEditor === item.id && <form aria-label="Reassign Pattern" className="space-y-2 rounded border border-gray-200 p-2 dark:border-gray-700"
           onSubmit={event => {
             event.preventDefault();

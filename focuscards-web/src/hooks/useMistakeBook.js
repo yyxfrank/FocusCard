@@ -68,7 +68,7 @@ function useRecordList(api, view, visible, filters) {
 
   return {
     ...page, loading, error: failure?.message, onSaved,
-    refresh: load, retry: () => load(failure?.cursor), loadMore: () => load(page.rows.at(-1)),
+    refresh: () => load(), retry: () => load(failure?.cursor), loadMore: () => load(page.rows.at(-1)),
   };
 }
 

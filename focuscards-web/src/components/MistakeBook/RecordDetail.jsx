@@ -82,6 +82,8 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
           : ['occurrence', 'finish'].includes(action)
           ? error.code === '23505' ? 'This Pattern title or citation already exists. Choose an existing Pattern or revise the citation.'
             : error.code === 'P0002' ? 'A selected Pattern or citation is unavailable.'
+              : ['22007', '22008'].includes(error.code) || error.message === 'Enter an observation time that has already occurred'
+              ? 'Enter a valid date and time for the original mistake.'
               : 'Couldn’t save the diagnosis. Check the fields and try again.'
           : 'Couldn’t confirm the save. Your edits are still here. Try saving again.';
         const section = ['occurrence', 'finish'].includes(action) ? 'diagnosis'
