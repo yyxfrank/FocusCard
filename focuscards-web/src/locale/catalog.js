@@ -119,6 +119,9 @@ export const en = {
 };
 
 export const zh = {
+  "F": "忆",
+  "FocusCards": "忆卡通",
+  "FOCUSCARDS": "忆卡通",
   "{} confirmed direct mistake": "已确认 {} 条直接错因",
   "{} confirmed direct mistakes": "已确认 {} 条直接错因",
   "{} matching mistake instance": "匹配 {} 条错因",
@@ -868,7 +871,7 @@ export const zh = {
   "Show more practice items": "显示更多练习项目",
   "Show Original Work": "查看原始作答",
   "Show question": "显示题目",
-  "Sign in to FocusCards": "登录 FocusCards",
+  "Sign in to FocusCards": "登录亿卡通",
   "Sign out": "退出登录",
   "Single": "单次",
   "Some images still need attention. Retry the individual uploads below.": "部分图片需要处理。请在下方逐个重试。",
@@ -904,7 +907,7 @@ export const zh = {
   "Text, type, category or tag": "文本、类型、类别或标签",
   "Textbook": "教材",
   "That Pattern is unavailable or retired. Choose another active Pattern.": "该错误模式不可用或已停用。请选择其他有效模式。",
-  "The date when this record was originally saved to FocusCards.": "此记录最初保存到 FocusCards 的日期。",
+  "The date when this record was originally saved to FocusCards.": "此记录最初保存到亿卡通的日期。",
   "The downloaded file does not match the attachment.": "下载的文件与附件信息不符。",
   "The PDF is not ready. Check the pending upload.": "PDF 尚不可用，请检查待上传文件。",
   "The requested part of this file is unavailable.": "该文件的所请求范围不可用。",

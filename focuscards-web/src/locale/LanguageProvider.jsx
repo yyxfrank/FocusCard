@@ -15,6 +15,7 @@ export function LanguageProvider({ children }) {
   const [language, setLanguage] = useState(initialLanguage);
   useEffect(() => {
     document.documentElement.lang = language;
+    document.title = translate(language, 'FocusCards');
     try { localStorage.setItem(preferenceKey, language); } catch { /* The browser may disable storage. */ }
   }, [language]);
   useEffect(() => {

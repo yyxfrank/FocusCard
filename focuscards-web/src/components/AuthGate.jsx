@@ -51,7 +51,7 @@ function AuthContent({ children }) {
     } catch (error) { setMessage(error.message); }
     finally { setBusy(false); }
   }
-  if (!ready) return <div className={`${theme === 'dark' ? 'dark' : ''} auth-loading`}><span className="brand-mark">F</span><p>{t("INITIALIZING WORKSPACE…")}</p></div>;
+  if (!ready) return <div className={`${theme === 'dark' ? 'dark' : ''} auth-loading`}><span className="brand-mark">{t("F")}</span><p>{t("INITIALIZING WORKSPACE…")}</p></div>;
   if (session) return <div key={session.user.id} className={`${theme === 'dark' ? 'dark' : ''} app-shell flex flex-col h-screen`}>
     {children(session.user, <div className="account-bar">
       <span className="account-identity"><span className="status-dot" />{session.user.email}</span>
@@ -60,7 +60,7 @@ function AuthContent({ children }) {
     {message && <p role="alert">{t(message)}</p>}
   </div>;
   return <div className={`${theme === 'dark' ? 'dark' : ''} auth-page`}>
-    <header className="auth-nav"><a href="/" className="brand"><span className="brand-mark">F</span>FocusCards<span className="brand-tag">{t("/ MEMORY SYSTEM")}</span></a><div className="account-actions"><span className="auth-nav-note">{t("BUILD KNOWLEDGE. KEEP IT.")}</span><ThemeSwitch /><LanguageSwitch /></div></header>
+    <header className="auth-nav"><a href="/" className="brand"><span className="brand-mark" aria-hidden="true">{t("F")}</span>{t("FocusCards")}<span className="brand-tag">{t("/ MEMORY SYSTEM")}</span></a><div className="account-actions"><span className="auth-nav-note">{t("BUILD KNOWLEDGE. KEEP IT.")}</span><ThemeSwitch /><LanguageSwitch /></div></header>
     <main className="auth-layout">
       <section className="auth-intro">
         <p className="eyebrow"><span className="status-dot" /> {t("YOUR PERSONAL KNOWLEDGE BASE")}</p>
@@ -88,6 +88,6 @@ function AuthContent({ children }) {
   </form><div className="auth-panel-footer"><span className="status-dot" /> {t("PRIVATE DECKS. ONE ACCOUNT. EVERY DEVICE.")}</div>
       </section>
     </main>
-    <footer className="auth-footer"><span>FOCUSCARDS</span><span>{t("LESS NOISE. MORE RECALL.")}</span></footer>
+    <footer className="auth-footer"><span>{t("FOCUSCARDS")}</span><span>{t("LESS NOISE. MORE RECALL.")}</span></footer>
   </div>;
 }

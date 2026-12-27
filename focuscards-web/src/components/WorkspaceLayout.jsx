@@ -36,10 +36,10 @@ export default function WorkspaceLayout({ navigation, busy = false, leaveMessage
         <ol className="workspace-path">
           <li>
             <button type="button" className="workspace-brand" disabled={locked}
-              aria-label="FocusCards" title={enabled ? t("Home") : t("Flashcards")}
+              aria-label={t("FocusCards")} title={enabled ? t("Home") : t("Flashcards")}
               onClick={() => go(enabled ? 'home' : 'editor')}>
-              <span className="workspace-logo" aria-hidden="true">F</span>
-              <span>FocusCards</span>
+              <span className="workspace-logo" aria-hidden="true">{t("F")}</span>
+              <span>{t("FocusCards")}</span>
             </button>
           </li>
           <li>
