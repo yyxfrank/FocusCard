@@ -10,6 +10,34 @@ const home = page => page.getByRole('heading', { name: 'Home' });
 const capture = page => page.getByRole('textbox', { name: 'Quick capture' });
 const focused = locator => locator.evaluate(node => document.activeElement === node);
 
+test('interface language follows the user across sign-in and reload without clearing a draft', async t => {
+  const { addAccount, openPage } = await startApp(t);
+  await addAccount('locale_user');
+  const page = await openPage('/');
+  const switcher = page.locator('select').filter({ has: page.locator('option[value="zh-CN"]') });
+  await switcher.selectOption('zh-CN');
+  await page.getByRole('heading', { name: '登录 FocusCards' }).waitFor();
+  await page.getByLabel('用户名').fill('locale_user');
+  await switcher.selectOption('en');
+  assert.equal(await page.getByLabel('Username').inputValue(), 'locale_user');
+  await login(page, 'locale_user');
+  await button(page, 'Capture a mistake').click();
+  const draft = 'Save + 保持原文';
+  await capture(page).fill(draft);
+  await switcher.selectOption('zh-CN');
+  assert.equal(await page.getByRole('textbox', { name: '快速记录' }).inputValue(), draft);
+  await page.getByRole('button', { name: '保存至收件箱' }).click();
+  await page.getByRole('button', { name: /Save \+ 保持原文/ }).waitFor();
+  await page.reload();
+  await page.getByRole('button', { name: '错误记录' }).click();
+  assert.equal(await page.locator('html').getAttribute('lang'), 'zh-CN');
+  await page.getByRole('button', { name: /Save \+ 保持原文/ }).click();
+  await page.getByText('原始作答', { exact: true }).first().waitFor();
+  await switcher.selectOption('en');
+  await page.getByRole('heading', { name: 'Record Detail' }).waitFor();
+  await page.getByText(draft, { exact: true }).first().waitFor();
+});
+
 async function login(page, name) {
   await page.getByLabel('Username').fill(name);
   await page.getByLabel('Password').fill('fixture-password');
@@ -26,8 +54,8 @@ async function checkHome(page) {
   await home(page).waitFor();
   const actions = page.getByRole('main').getByRole('button');
   assert.deepEqual(await actions.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label'))),
-    ['错误记录', '闪卡创建', '错题复习', '闪卡复习']);
-  assert.ok(await button(page, '错题复习').isEnabled());
+    ["Capture a mistake", "Create flashcards", "Mistake Review", "Flashcard Review"]);
+  assert.ok(await button(page, "Mistake Review").isEnabled());
   assert.equal(await page.locator('.profile-stat').count(), 0);
 }
 
@@ -37,11 +65,11 @@ async function openMistakes(page) {
 }
 
 async function checkCounts(page, total, inbox) {
-  const summary = page.getByRole('region', { name: '错题统计' });
-  await summary.getByText('错误记录总数', { exact: true }).waitFor();
-  assert.deepEqual(await summary.locator('h3').allTextContents(), ['错误记录总数', '收件箱']);
+  const summary = page.getByRole('region', { name: "Mistake statistics" });
+  await summary.getByText("Total mistakes", { exact: true }).waitFor();
+  assert.deepEqual(await summary.locator('h3').allTextContents(), ["Total mistakes", "Inbox"]);
   assert.deepEqual(await summary.locator('strong').allTextContents(), [total, inbox]);
-  assert.equal(await page.getByRole('region', { name: '闪卡统计' }).count(), 0);
+  assert.equal(await page.getByRole('region', { name: "Flashcard statistics" }).count(), 0);
 }
 
 test('authenticated learning dashboard', async t => {
@@ -50,9 +78,9 @@ test('authenticated learning dashboard', async t => {
   await addAccount('bob');
   await db.query("insert into decks(name, user_id) values ('Calculus', $1), ('Algebra', $1)", [alice.user.id]);
   const page = await openPage();
-  const record = button(page, '错误记录');
-  const create = button(page, '闪卡创建');
-  const review = button(page, '闪卡复习');
+  const record = button(page, "Capture a mistake");
+  const create = button(page, "Create flashcards");
+  const review = button(page, "Flashcard Review");
   const editors = page.locator('.cm-content');
 
   await t.test('Home has only four actions and Mistake Profile loads genuine zero counts', async () => {
@@ -73,24 +101,24 @@ test('authenticated learning dashboard', async t => {
     await shot(page, '01-home');
     assert.equal(requests, 0);
     await review.click();
-    await page.getByText(/无法加载卡包/).waitFor();
+    await page.getByText(/Could not load decks/).waitFor();
     await shot(page, '01-picker-error');
     await page.evaluate(() => window.restoreFetch());
-    await button(page, '重试').click();
+    await button(page, "Retry").click();
     await button(page, 'Calculus').waitFor();
     await page.keyboard.press('Escape');
     assert.ok(await focused(review));
-    await button(page, '闪卡复习').press('Enter');
+    await button(page, "Flashcard Review").press('Enter');
     await button(page, 'Algebra').click();
     await page.getByText('Review · Algebra').waitFor();
     await logo(page).click();
     await openMistakes(page);
-    await page.getByText('正在加载错题统计…').waitFor();
+    await page.getByText("Loading mistake statistics…").waitFor();
     assert.equal(await page.locator('.profile-stat strong').count(), 0);
     await shot(page, '02-loading');
     gate.resolve();
     await checkCounts(page, '0', '0');
-    await page.getByText(/错题本还是空的/).waitFor();
+    await page.getByText(/Your Mistake Book is empty/).waitFor();
     await shot(page, '03-empty');
     await logo(page).click();
   });
@@ -170,17 +198,17 @@ test('authenticated learning dashboard', async t => {
         return Promise.resolve(Response.json({ code: 'PGRST202' }, { status: 404 }));
       };
     });
-    await button(page, '刷新统计').click();
+    await button(page, "Refresh statistics").click();
     await page.getByRole('alert').getByText(/202612230003_mistake_book_dashboard/).waitFor();
     assert.equal(await page.locator('.profile-stat strong').count(), 0);
     assert.ok(await logo(page).isEnabled());
     await shot(page, '11-failure');
     await page.route(statsUrl, route => route.fulfill({ json: { total: null, inbox: 0 } }), { times: 1 });
-    await button(page, '重试').click();
-    await page.getByText(/无法加载错题统计/).waitFor();
+    await button(page, "Retry").click();
+    await page.getByText(/Could not load mistake statistics/).waitFor();
     assert.equal(await page.locator('.profile-stat strong').count(), 0);
     await shot(page, '12-invalid');
-    await button(page, '重试').click();
+    await button(page, "Retry").click();
     await checkCounts(page, '5', '3');
     await shot(page, '13-retry');
     await logo(page).click();
@@ -274,16 +302,16 @@ test('authenticated learning dashboard', async t => {
 
   await t.test('editor settings go straight to AI API and deck actions stay available', async () => {
     await create.click();
-    await page.getByRole('checkbox', { name: 'AI回答' }).check();
-    await button(page, 'API 设置 ↗').click();
-    await page.getByLabel('模型名称').waitFor();
+    await page.getByRole('checkbox', { name: "AI answer" }).check();
+    await button(page, "API settings ↗").click();
+    await page.getByLabel("Model name").waitFor();
     assert.equal(await button(page, 'AI API').getAttribute('aria-pressed'), 'true');
     assert.deepEqual(await page.locator('.profile-account-details dd').allTextContents(), [
-      new Date(alice.user.created_at).toLocaleDateString('zh-CN'), '1 天',
+      new Date(alice.user.created_at).toLocaleDateString('en'), '1 day',
     ]);
     await button(page, 'Flashcard Profile').click();
-    await button(page, 'Algebra的卡包操作').click();
-    await page.getByRole('menuitem', { name: '开始复习' }).click();
+    await button(page, 'Actions for deck Algebra').click();
+    await page.getByRole('menuitem', { name: "Start review" }).click();
     await page.getByText('Review · Algebra').waitFor();
     await logo(page).click();
   });
@@ -292,22 +320,22 @@ test('authenticated learning dashboard', async t => {
     await workspace(page).selectOption({ label: 'Profile' });
     await button(page, 'Flashcard Profile').click();
     await page.getByText('Calculus').waitFor();
-    await page.getByText('今天已打卡').waitFor();
+    await page.getByText("Checked in today").waitFor();
     assert.deepEqual(await page.locator('.profile-stat strong').allTextContents(), ['2', '1', '0', '1']);
-    assert.equal(await page.getByRole('region', { name: '错题统计' }).count(), 0);
+    assert.equal(await page.getByRole('region', { name: "Mistake statistics" }).count(), 0);
     await shot(page, '21-profile');
     await page.setViewportSize({ width: 320, height: 740 });
     assert.ok(await page.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth));
     await shot(page, '21-profile-narrow');
     await page.setViewportSize({ width: 1280, height: 900 });
     await button(page, 'AI API').click();
-    await page.getByLabel('模型名称').fill('test-model');
+    await page.getByLabel("Model name").fill('test-model');
     assert.equal(await page.locator('.profile-stat').count(), 0);
     await shot(page, '21-ai');
     await button(page, 'Mistake Profile').click();
     await checkCounts(page, '6', '4');
     await button(page, 'AI API').click();
-    assert.equal(await page.getByLabel('模型名称').inputValue(), 'test-model');
+    assert.equal(await page.getByLabel("Model name").inputValue(), 'test-model');
     await logo(page).click();
     await create.click();
     await editors.first().fill('Private draft');
@@ -319,8 +347,8 @@ test('authenticated learning dashboard', async t => {
     await shot(page, '21-signed-out');
     await login(page, 'bob');
     await review.click();
-    await page.getByText(/还没有卡包/).waitFor();
-    await button(page, '取消').click();
+    await page.getByText(/No decks yet/).waitFor();
+    await button(page, "Cancel").click();
     await openMistakes(page);
     await checkCounts(page, '0', '0');
     await shot(page, '22-other-account');

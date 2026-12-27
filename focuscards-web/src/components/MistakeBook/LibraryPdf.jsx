@@ -1,3 +1,4 @@
+import { useTranslation } from "../../locale/languageContext.js";
 import { useEffect, useRef, useState } from 'react';
 import { validatePdf } from '../../lib/mistakeBook/library.js';
 import viewerScript from './libraryPdfFrame.js?raw';
@@ -5,7 +6,7 @@ import viewerScript from './libraryPdfFrame.js?raw';
 const viewerHtml = `<!doctype html><html lang="en"><meta charset="utf-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' blob:; worker-src blob:; style-src 'unsafe-inline'">
   <style>body{margin:0;background:#eee;font:14px system-ui;color:#111}main{text-align:center}canvas{display:block;margin:auto;max-width:100%;height:auto;background:white}</style>
-  <main>Rendering PDF?</main><script>${viewerScript}</script></html>`;
+  <main></main><script>${viewerScript}</script></html>`;
 
 const assetRoot = '../../../node_modules/pdfjs-dist/';
 const packagedAssets = import.meta.glob('../../../node_modules/pdfjs-dist/{cmaps,standard_fonts,wasm}/*.{bcmap,pfb,ttf,wasm}', {
@@ -30,6 +31,7 @@ function downloadPdf(blob, filename) {
 }
 
 function PdfDialog({ files, doc, startPage, close }) {
+  const { t, language } = useTranslation();
   const dialog = useRef(null);
   const frame = useRef(null);
   const port = useRef(null);
@@ -83,6 +85,12 @@ function PdfDialog({ files, doc, startPage, close }) {
     void load();
     return () => { controller.abort(); channel.port1.close(); channel.port2.close(); };
   }, [files, doc, startPage, frameReady]);
+  useEffect(() => {
+    port.current?.postMessage({
+      type: 'locale', language, rendering: t("Rendering page…"), failed: t("Could not render this page."),
+      pageLabel: t("PDF page {}", "{page}"),
+    });
+  }, [t, language, frameReady, files, doc, startPage]);
 
   function go(number) {
     setPage(number);
@@ -93,22 +101,23 @@ function PdfDialog({ files, doc, startPage, close }) {
     className="m-auto max-h-[92dvh] w-[calc(100%-2rem)] max-w-4xl rounded-xl bg-white p-4 text-gray-900 shadow-xl backdrop:bg-black/60 dark:bg-gray-900 dark:text-gray-100">
     <header className="mb-3 flex flex-wrap items-center gap-3">
       <h3 id="library-pdf-title" className="mr-auto min-w-0 wrap-anywhere font-semibold">{doc.title}</h3>
-      {blob && <button type="button" className="underline" onClick={() => downloadPdf(blob, doc.original_filename)}>Download PDF</button>}
-      <button type="button" className="underline" onClick={close} autoFocus>Close PDF</button>
+      {blob && <button type="button" className="underline" onClick={() => downloadPdf(blob, doc.original_filename)}>{t("Download PDF")}</button>}
+      <button type="button" className="underline" onClick={close} autoFocus>{t("Close PDF")}</button>
     </header>
-    {failure ? <p role="alert">Could not preview this PDF. {blob && 'You can still download the original.'}</p>
-      : !pages ? <p role="status">Loading PDF?</p> :
-        <div className="mb-3 flex flex-wrap items-center justify-center gap-3" aria-label="PDF pages">
-          <button type="button" className="underline disabled:opacity-50" disabled={page <= 1} onClick={() => go(page - 1)}>Previous page</button>
-          <span>Page {page} of {pages}</span>
-          <button type="button" className="underline disabled:opacity-50" disabled={page >= pages} onClick={() => go(page + 1)}>Next page</button>
+    {failure ? <p role="alert">{t("Could not preview this PDF.")} {blob && t("You can still download the original.")}</p>
+      : !pages ? <p role="status">{t("Loading PDF?")}</p> :
+        <div className="mb-3 flex flex-wrap items-center justify-center gap-3" aria-label={t("PDF pages")}>
+          <button type="button" className="underline disabled:opacity-50" disabled={page <= 1} onClick={() => go(page - 1)}>{t("Previous page")}</button>
+          <span>{t("Page {} of {}", page, pages)}</span>
+          <button type="button" className="underline disabled:opacity-50" disabled={page >= pages} onClick={() => go(page + 1)}>{t("Next page")}</button>
         </div>}
-    <iframe ref={frame} title="Isolated PDF preview" sandbox="allow-scripts" srcDoc={viewerHtml} onLoad={() => setFrameReady(true)}
+    <iframe ref={frame} title={t("Isolated PDF preview")} sandbox="allow-scripts" srcDoc={viewerHtml} onLoad={() => setFrameReady(true)}
       hidden={!pages || failure} className="h-[65dvh] w-full rounded border border-gray-200 dark:border-gray-700" />
   </dialog>;
 }
 
 export function LibraryPdfActions({ files, doc, page, autoView }) {
+  const { t } = useTranslation();
   const [viewer, setViewer] = useState(autoView ? doc : null);
   const [downloading, setDownloading] = useState(false);
   const [failure, setFailure] = useState(false);
@@ -134,11 +143,11 @@ export function LibraryPdfActions({ files, doc, page, autoView }) {
   }
 
   return <>
-    <button type="button" className="underline" onClick={() => setViewer(doc)}>View PDF</button>
+    <button type="button" className="underline" onClick={() => setViewer(doc)}>{t("View PDF")}</button>
     <button type="button" className="underline disabled:opacity-50" disabled={downloading} onClick={download}>
-      {downloading ? 'Downloading…' : 'Download PDF'}
+      {downloading ? t("Downloading…") : t("Download PDF")}
     </button>
-    {failure && <span role="alert">PDF download failed.</span>}
+    {failure && <span role="alert">{t("PDF download failed.")}</span>}
     {viewer && <PdfDialog files={files} doc={viewer} startPage={page} close={() => setViewer(null)} />}
   </>;
 }

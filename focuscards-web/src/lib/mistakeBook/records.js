@@ -1,6 +1,6 @@
 const pageSize = 50;
 const fields = 'id,user_id,captured_text,captured_at,created_at,workflow,published_at,archived_at,revision,image_capture_number';
-const detailFields = fields + ',question_source,question_md,corrected_solution_md,kind,subject_id,topic_id,course_id,academic_year_id,tags';
+const detailFields = fields + ',question_source,question_md,original_work_md,corrected_solution_md,kind,subject_id,topic_id,course_id,academic_year_id,tags';
 
 export function imageCaptureTitle(record) {
   return record.image_capture_number == null ? 'Image capture' : `Image capture (${record.image_capture_number})`;
@@ -69,11 +69,15 @@ export function createMistakeRecordsApi(client, userId) {
       return data;
     },
 
-    async createImageCapture(id, text, images, signal) {
-      const query = client.rpc('mb_create_image_capture', {
+    async createImageCapture(id, text, images, signal, evidence) {
+      const query = client.rpc(evidence ? 'mb_capture_with_evidence' : 'mb_create_image_capture', {
         p_id: id,
         p_captured_text: text,
-        p_images: images.map(({ id, file }) => ({ id, filename: file.name, media_type: file.type, bytes: file.size })),
+        p_images: images.map(({ id, file, role }) => ({
+          id, filename: file.name, media_type: file.type, bytes: file.size,
+          ...(role && role !== 'question' ? { role } : {}),
+        })),
+        ...(evidence ? { p_original_work_md: evidence.attempt, p_corrected_solution_md: evidence.solution } : {}),
       }).select(fields).abortSignal(withTimeout(signal)).single();
       const { data } = await run(query, signal);
       signal.throwIfAborted();
@@ -183,6 +187,7 @@ export function createMistakeRecordsApi(client, userId) {
         p_id: record.id, p_expected_revision: record.revision,
         p_question_source: draft.question_source || null, p_question_md: draft.question_md || null,
         p_corrected_solution_md: draft.corrected_solution_md || null,
+        p_original_work_md: draft.original_work_md || null,
       }), record.id, signal);
     },
 

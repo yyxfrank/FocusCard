@@ -3,6 +3,92 @@ import { test } from 'node:test';
 import { png } from '../local-storage/file-fixtures.mjs';
 import { startApp } from './mistake-fixture.mjs';
 
+test('Quick Capture and Record Detail keep Original Work and Correct Solution separate', async t => {
+  const { db, addAccount, openPage } = await startApp(t);
+  const owner = await addAccount('evidence_owner');
+  const other = await addAccount('evidence_other');
+  const page = await openPage('/?view=mistake-book', owner, {
+    expectedUnavailable: ['/storage/v1/object/mistake-book'],
+  });
+  const pasteImages = (field, ...names) => field.evaluate((element, files) => {
+    const clipboardData = new DataTransfer();
+    for (const { bytes, name } of files) clipboardData.items.add(new File([new Uint8Array(bytes)], name, { type: 'image/png' }));
+    element.focus();
+    element.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  }, names.map(name => ({ name, bytes: [...png] })));
+  const originalWork = () => page.getByLabel('Original Work', { exact: true }).last();
+  const correctSolution = () => page.getByLabel('Correct Solution', { exact: true }).last();
+
+  await page.getByText('Add Original Work or Correct Solution', { exact: true }).click();
+  await pasteImages(originalWork(), 'Work 1.png', 'Work 2.png');
+  await button(page, 'Remove Work 2.png').waitFor();
+  await pasteImages(correctSolution(), 'Solution 1.png', 'Solution 2.png');
+  await button(page, 'Remove Solution 2.png').waitFor();
+  await button(page, 'Save to Inbox').click();
+  await button(page, /Image capture \(1\)/).click();
+
+  const workSection = originalWork().locator('xpath=ancestor::section[1]');
+  const solutionSection = correctSolution().locator('xpath=ancestor::section[1]');
+  await button(workSection, 'Preview Work 2.png').waitFor();
+  await button(solutionSection, 'Preview Solution 2.png').waitFor();
+  assert.equal(await originalWork().inputValue(), '');
+  assert.equal(await correctSolution().inputValue(), '');
+  assert.equal(await button(workSection, 'Preview Solution 2.png').count(), 0);
+
+  await originalWork().fill('Used the wrong sign.');
+  await correctSolution().fill('The net force points left.');
+  await page.route('**/storage/v1/object/mistake-book/**', route => route.fulfill({
+    status: 503, json: { message: 'Temporary upload failure' },
+  }), { times: 1 });
+  await pasteImages(correctSolution(), 'Extra solution.png');
+  await button(solutionSection, 'Retry upload').waitFor();
+  assert.equal(await correctSolution().inputValue(), 'The net force points left.');
+  assert.equal(await button(solutionSection, 'Preview Solution 1.png').count(), 1);
+  await button(solutionSection, 'Retry upload').click();
+  await solutionSection.getByRole('heading', { name: 'Attachments (3)' }).waitFor();
+  await button(page, 'Save draft').click();
+  await page.getByText('Draft saved.', { exact: true }).waitFor();
+  page.once('dialog', dialog => dialog.accept());
+  await button(workSection, 'Delete Work 1.png').click();
+  await button(workSection, 'Preview Work 1.png').waitFor({ state: 'hidden' });
+
+  await page.reload();
+  await button(page, "Capture a mistake").click();
+  await button(page, /Image capture \(1\)/).click();
+  await button(workSection, 'Preview Work 2.png').waitFor();
+  await button(solutionSection, 'Preview Solution 2.png').waitFor();
+  assert.equal(await originalWork().inputValue(), 'Used the wrong sign.');
+  assert.equal(await correctSolution().inputValue(), 'The net force points left.');
+  const { rows: roles } = await db.query(`select attachment_role as role, count(*)::int as count
+    from mb_files where state = 'ready' group by attachment_role order by attachment_role`);
+  assert.deepEqual(roles, [{ role: 'attempt', count: 1 }, { role: 'solution', count: 3 }]);
+  const { rows: [record] } = await db.query('select id from mb_records where user_id = $1', [owner.user.id]);
+
+  const asUser = (user, query, params) => db.transaction(async tx => {
+    await tx.exec('set local role authenticated');
+    await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [user.user.id]);
+    return tx.query(query, params);
+  });
+  const reserve = 'select * from mb_reserve_record_attachment($1,$2,$3,$4,$5,$6)';
+  const args = [crypto.randomUUID(), record.id, 'New.png', 'image/png', png.length];
+  await assert.rejects(asUser(other, reserve, [...args, 'solution']), { code: 'P0002' });
+  await assert.rejects(asUser(owner, reserve, [...args, 'invalid']), { code: '22023' });
+  const { rows } = await asUser(other, 'select * from mb_record_attachments($1)', [record.id]);
+  assert.deepEqual(rows, []);
+
+  await button(page, 'Back to Inbox').click();
+  await page.getByRole('textbox', { name: 'Quick capture' }).fill('Text-only evidence');
+  await page.getByText('Add Original Work or Correct Solution', { exact: true }).click();
+  await originalWork().fill('Initial text');
+  await correctSolution().fill('Corrected text');
+  await button(page, 'Save to Inbox').click();
+  await page.getByText('Saved to Inbox', { exact: true }).waitFor();
+  await button(page, /Text-only evidence/).click();
+  await originalWork().waitFor();
+  assert.equal(await originalWork().inputValue(), 'Initial text');
+  assert.equal(await correctSolution().inputValue(), 'Corrected text');
+});
+
 const origin = 'https://fixture.supabase.invalid';
 const uploads = origin + '/storage/v1/object/mistake-book/**';
 const unavailable = ['/storage/v1/object/mistake-book'];
@@ -74,7 +160,7 @@ test('image-only capture waits for ready evidence and resumes a failed sibling a
   await db.query("update mb_files set expires_at = now() - interval '1 hour' where state = 'pending'");
 
   await page.reload();
-  await button(page, '错误记录').click();
+  await button(page, "Capture a mistake").click();
   const recovery = page.getByRole('region', { name: 'Pending image uploads' });
   await recovery.getByText('Attempt.png', { exact: true }).click();
   await recovery.getByLabel('Resume Attempt.png').setInputFiles(image('Attempt.png'));
@@ -83,7 +169,7 @@ test('image-only capture waits for ready evidence and resumes a failed sibling a
 
   await page.getByRole('button', { name: /Image capture \(1\)/ }).click();
   await page.getByRole('region', { name: 'Original capture' }).getByText('Image capture (1)', { exact: true }).waitFor();
-  const section = page.getByRole('region', { name: /Attachments/ });
+  const section = page.getByRole('region', { name: /^Attachments/ }).first();
   await section.getByLabel('Role for Attempt.png').selectOption('attempt');
   await page.waitForFunction(() => {
     const role = document.querySelector('[aria-label="Role for Attempt.png"]');
@@ -108,25 +194,25 @@ test('image-only capture waits for ready evidence and resumes a failed sibling a
   await section.getByRole('status').getByText('Image order updated.').waitFor();
   await section.getByRole('button', { name: 'Reorder Question.png' }).waitFor();
   await page.waitForFunction(() => !document.querySelector('[aria-label="Reorder Question.png"]').disabled);
-  assert.deepEqual(await order(), ['Attempt.png', 'Context.png', 'Question.png']);
+  assert.deepEqual(await order(), ['Context.png', 'Question.png']);
   assert.equal(await section.getByRole('button', { name: /thumbnails/i }).count(), 0);
-  assert.equal(await section.getByLabel('Role for Attempt.png').inputValue(), 'attempt');
+  assert.equal(await page.getByLabel('Role for Attempt.png').inputValue(), 'attempt');
 
   await question.press('Space');
   await question.press('ArrowUp');
   await question.press('Escape');
-  assert.deepEqual(await order(), ['Attempt.png', 'Context.png', 'Question.png']);
+  assert.deepEqual(await order(), ['Context.png', 'Question.png']);
   await question.press('Space');
   await question.press('ArrowUp');
   await question.press('Space');
   await page.waitForFunction(() => {
     const handles = [...document.querySelectorAll('[aria-label^="Reorder "]')];
-    return handles[1]?.getAttribute('aria-label') === 'Reorder Question.png' && !handles[1].disabled;
+    return handles[0]?.getAttribute('aria-label') === 'Reorder Question.png' && !handles[0].disabled;
   });
   await button(page, 'Back to Inbox').click();
   await page.getByRole('button', { name: /Image capture/ }).click();
-  await grabs.nth(2).waitFor();
-  assert.deepEqual(await order(), ['Attempt.png', 'Question.png', 'Context.png']);
+  await grabs.nth(1).waitFor();
+  assert.deepEqual(await order(), ['Question.png', 'Context.png']);
 
   page.once('dialog', dialog => dialog.accept());
   await section.getByRole('button', { name: 'Delete Question.png', exact: true }).click();
@@ -134,9 +220,9 @@ test('image-only capture waits for ready evidence and resumes a failed sibling a
   page.once('dialog', dialog => dialog.accept());
   await section.getByRole('button', { name: 'Delete Context.png', exact: true }).click();
   await section.getByRole('button', { name: 'Delete Context.png', exact: true }).waitFor({ state: 'hidden' });
-  assert.ok(await section.getByRole('button', { name: 'Delete Attempt.png', exact: true }).isDisabled());
+  assert.ok(await button(page, 'Delete Attempt.png').isDisabled());
 
-  const preview = section.getByRole('button', { name: 'Preview Attempt.png', exact: true });
+  const preview = button(page, 'Preview Attempt.png');
   await preview.click();
   const privateImage = page.getByRole('dialog').getByRole('img', { name: 'Attempt.png' });
   await privateImage.waitFor();
@@ -216,7 +302,7 @@ test('mixed capture can resume after reload when the initial file reservation fa
   await page.unroute(origin + reserve);
 
   await page.reload();
-  await button(page, '错误记录').click();
+  await button(page, "Capture a mistake").click();
   await page.getByRole('button', { name: /These words must be durable/ }).waitFor();
   const recovery = page.getByRole('region', { name: 'Pending image uploads' });
   await recovery.getByText('Later.png', { exact: true }).click();

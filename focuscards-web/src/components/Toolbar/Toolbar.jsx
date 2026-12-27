@@ -1,3 +1,4 @@
+import { useTranslation } from "../../locale/languageContext.js";
 /**
  * FocusCards Web — Toolbar
  *
@@ -30,6 +31,7 @@ export default function Toolbar({
   saving: cardSaving,
   aiBusy,
 }) {
+  const { t } = useTranslation();
   const saving = cardSaving || aiBusy;
   const [deckDropdownOpen, setDeckDropdownOpen] = useState(false);
   const [newDeckName, setNewDeckName] = useState('');
@@ -88,7 +90,7 @@ export default function Toolbar({
                 d="M19.5 8.25l-7.5 7.5-7.5-7.5"
               />
             </svg>
-            <span>{selectedDeck || 'Select Deck...'}</span>
+            <span>{selectedDeck || t("Select Deck...")}</span>
           </button>
 
           {deckDropdownOpen && (
@@ -96,9 +98,7 @@ export default function Toolbar({
               {/* Deck list */}
               <div className="max-h-48 overflow-y-auto">
                 {decks.length === 0 ? (
-                  <div className="px-3 py-3 text-sm text-gray-400 dark:text-gray-500 italic text-center">
-                    No decks yet
-                  </div>
+                  <div className="px-3 py-3 text-sm text-gray-400 dark:text-gray-500 italic text-center">{t("No decks yet")}</div>
                 ) : (
                   decks.map((deck) => (
                     <div
@@ -122,7 +122,7 @@ export default function Toolbar({
                           onDeleteDeck(deck.id);
                         }}
                         className="p-0.5 opacity-0 group-hover:opacity-100 text-gray-400 hover:text-red-500 transition-all"
-                        title="Delete deck"
+                        title={t("Delete deck")}
                       >
                         <svg
                           className="w-4 h-4"
@@ -150,7 +150,7 @@ export default function Toolbar({
                   value={newDeckName}
                   onChange={(e) => setNewDeckName(e.target.value)}
                   onKeyDown={handleCreateKeyDown}
-                  placeholder="New deck name…"
+                  placeholder={t("New deck name…")}
                   className="flex-1 text-sm px-2 py-1 border border-gray-300 dark:border-gray-600 rounded
                              bg-transparent text-gray-900 dark:text-gray-100
                              outline-none focus:border-blue-500"
@@ -192,9 +192,7 @@ export default function Toolbar({
               strokeLinejoin="round"
               d="M12 4.5v15m7.5-7.5h-15"
             />
-          </svg>
-          New Card
-        </button>
+          </svg>{t("New Card")}</button>
       </div>
     </header>
   );

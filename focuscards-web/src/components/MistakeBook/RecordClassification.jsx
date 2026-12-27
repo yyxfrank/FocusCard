@@ -1,3 +1,4 @@
+import { useTranslation } from "../../locale/languageContext.js";
 import { useEffect, useId, useState } from 'react';
 import ClassificationHelp from './ClassificationHelp.jsx';
 import { recordTypes } from './classificationOptions.js';
@@ -11,25 +12,26 @@ const fields = [
 ];
 
 function ChangeSelect({ label, value, options, onChange, help, current, canAdd, tagCount, onUndo }) {
+  const { t } = useTranslation();
   const id = useId();
   const showCurrent = value === '' && Boolean(current);
   return <div className="min-w-0">
     <div className="flex min-h-6 items-center gap-2">
-      <label htmlFor={id}>{label}</label>
+      <label htmlFor={id}>{t(label)}</label>
       {help}
       {onUndo && <button type="button" className="ml-auto text-xs underline"
-        aria-label={`Undo ${label} change`} onClick={onUndo}>Undo</button>}
+        aria-label={t("Undo {} change", label)} onClick={onUndo}>{t("Undo")}</button>}
     </div>
     <div className="relative">
       <select id={id} className={control} value={value} aria-describedby={showCurrent ? `${id}-current` : undefined}
         onChange={event => onChange(event.target.value)}>
         <option value="" hidden />
-        {tagCount > 0 && <option value="tags-selected" disabled>{tagCount} selected</option>}
+        {tagCount > 0 && <option value="tags-selected" disabled>{tagCount} {t("selected")}</option>}
         {value.startsWith('set:') && !options.some(option => optionValue(option.id) === value) &&
-          <option value={value} disabled>Selected value unavailable</option>}
+          <option value={value} disabled>{t("Selected value unavailable")}</option>}
         {options.map(({ id, name }) => <option key={id} value={optionValue(id)}>{name}</option>)}
-        {canAdd && <option value="add">Add...</option>}
-        <option value="clear">Clear</option>
+        {canAdd && <option value="add">{t("Add...")}</option>}
+        <option value="clear">{t("Clear")}</option>
       </select>
       {showCurrent && <span id={`${id}-current`} dir="auto"
         className="pointer-events-none absolute inset-s-2 inset-e-7 top-1/2 -translate-y-1/2 truncate">{current}</span>}
@@ -38,6 +40,7 @@ function ChangeSelect({ label, value, options, onChange, help, current, canAdd, 
 }
 
 export default function RecordClassification({ api, record, batchCount, changes, setChanges, save, disabled, className }) {
+  const { t } = useTranslation();
   const [tags, setTags] = useState([]);
   const [tagError, setTagError] = useState(false);
   const [retry, setRetry] = useState(0);
@@ -97,14 +100,15 @@ export default function RecordClassification({ api, record, batchCount, changes,
   };
   const currentOption = key => key !== 'tags' && options[key].some(option => option.id === record?.[key])
     ? optionValue(record[key]) : '';
-  return <form aria-label={batch ? 'Batch classification' : 'Classification'} className={className}
+  return <form aria-label={batch ? t("Batch classification") : t("Classification")} className={className}
     onSubmit={event => { event.preventDefault(); if (canSave && !disabled) void save(changes); }}>
     <fieldset disabled={disabled} className="min-w-0 space-y-3">
-      <legend className="mb-3 font-semibold">{batch ? `Batch classification · ${batchCount} selected` : 'Classification'}</legend>
-      {batch && <p className="text-gray-600 dark:text-gray-300">Selected tags replace existing tags on the selected records.</p>}
+      <legend className="mb-3 font-semibold">{batch ? t("Batch classification · {} selected", batchCount) : t("Classification")}</legend>
+      {batch && <p className="text-gray-600 dark:text-gray-300">{t("Selected tags replace existing tags on the selected records.")}</p>}
       <div className="grid gap-3 sm:grid-cols-2">
         {fields.map(([key, label]) => <div key={key}>
-          <ChangeSelect label={label} options={options[key]} current={currentLabel(key)}
+          <ChangeSelect label={t(label)} options={key === "kind" ? options[key].map(option => ({ ...option, name: t(option.name) })) : options[key]}
+            current={key === "kind" ? t(currentLabel(key)) : currentLabel(key)}
             value={addition?.key === key ? 'add' : !own(changes, key) ? currentOption(key) : changes[key] === null ? 'clear'
               : key === 'tags' ? 'tags-selected' : optionValue(changes[key])}
             onChange={value => choose(key, value)}
@@ -114,35 +118,34 @@ export default function RecordClassification({ api, record, batchCount, changes,
             } : null}
             canAdd={key === 'tags'}
             tagCount={key === 'tags' && own(changes, 'tags') ? editableTags.length : 0}
-            help={key === 'kind' ? <ClassificationHelp label="Type" options={recordTypes} /> : null} />
+            help={key === 'kind' ? <ClassificationHelp label={t("Type")} options={recordTypes} /> : null} />
           {addition?.key === key && <div className="mt-2">
-            <label>Tag name
-              <input className={control} autoFocus value={addition.name}
+            <label>{t("Tag name")}<input className={control} autoFocus value={addition.name}
                 onChange={event => setAddition({ key, name: event.target.value })}
                 onKeyDown={event => {
                   if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); void add(); }
                 }} />
             </label>
             <div className="mt-2 flex flex-wrap gap-2">
-              <button type="button" className={secondary} disabled={!addition.name.trim()} onClick={add}>Add tag</button>
-              <button type="button" className={secondary} onClick={() => setAddition(null)}>Cancel</button>
+              <button type="button" className={secondary} disabled={!addition.name.trim()} onClick={add}>{t("Add tag")}</button>
+              <button type="button" className={secondary} onClick={() => setAddition(null)}>{t("Cancel")}</button>
             </div>
           </div>}
-          {key === 'tags' && editableTags.length > 0 && <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Selected tags">
+          {key === 'tags' && editableTags.length > 0 && <ul className="mt-2 flex flex-wrap gap-1.5" aria-label={t("Selected tags")}>
             {editableTags.map(tag => <li key={tag} className="max-w-full">
               <button type="button" className="rounded-md bg-blue-50 dark:bg-gray-700 px-2 py-1 text-xs wrap-anywhere"
-                aria-label={`Remove tag ${tag}`} disabled={editableTags.length === 1}
-                title={editableTags.length === 1 ? 'Choose Clear to remove all tags' : undefined}
+                aria-label={t("Remove tag {}", tag)} disabled={editableTags.length === 1}
+                title={editableTags.length === 1 ? t("Choose Clear to remove all tags") : undefined}
                 onClick={() => update('tags', editableTags.filter(name => name !== tag))}>{tag} ×</button>
             </li>)}
           </ul>}
         </div>)}
       </div>
-      {tagError && <p role="alert">Couldn’t load existing tags.{' '}
-        <button type="button" className="underline" onClick={() => { setTagError(false); setRetry(value => value + 1); }}>Retry</button>
+      {tagError && <p role="alert">{t("Couldn’t load existing tags.")}{' '}
+        <button type="button" className="underline" onClick={() => { setTagError(false); setRetry(value => value + 1); }}>{t("Retry")}</button>
       </p>}
       <button type="submit" disabled={!canSave} className="rounded-md bg-blue-600 text-white px-4 py-2 disabled:opacity-50">
-        {batch ? 'Save batch classification' : 'Save classification'}
+        {batch ? t("Save batch classification") : t("Save classification")}
       </button>
     </fieldset>
   </form>;

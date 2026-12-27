@@ -10,6 +10,7 @@ function fileFailure(error) {
 
 export function useMistakeCapture(api, files, { onSaved, refresh }) {
   const [text, setText] = useState('');
+  const [evidence, setEvidence] = useState({ attempt: '', solution: '' });
   const [images, setImages] = useState([]);
   const [separate, setSeparate] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -21,7 +22,8 @@ export function useMistakeCapture(api, files, { onSaved, refresh }) {
   const request = useRef(null);
   // Include NEXT LINE along with JS whitespace, as the database does.
   const hasText = /[^\s\u0085]/u.test(text);
-  const hasDraft = hasText || images.length > 0 || jobs.length > 0;
+  const hasEvidence = Object.values(evidence).some(value => value.trim()) || images.some(image => image.role !== 'question');
+  const hasDraft = hasText || hasEvidence || images.length > 0 || jobs.length > 0;
   const recovered = useCallback((ids = []) => {
     if (ids.length) setJobs(previous => previous.filter(job => !ids.includes(job.id)));
     void refresh();
@@ -39,7 +41,7 @@ export function useMistakeCapture(api, files, { onSaved, refresh }) {
     return () => window.removeEventListener('beforeunload', warn);
   }, [hasDraft]);
 
-  async function addImages(selected) {
+  async function addImages(selected, role = 'question') {
     if (!selected.length || request.current) return;
     const controller = new AbortController();
     request.current = controller;
@@ -58,7 +60,7 @@ export function useMistakeCapture(api, files, { onSaved, refresh }) {
           if (validation) throw new Error(validation);
           const thumbnail = await createImageThumbnail(file);
           if (controller.signal.aborted) return;
-          additions.push({ id: crypto.randomUUID(), separateId: crypto.randomUUID(), file, thumbnail });
+          additions.push({ id: crypto.randomUUID(), separateId: crypto.randomUUID(), file, thumbnail, role });
         } catch (error) {
           if (controller.signal.aborted) return;
           errors.push(`${file.name}: ${error.message}`);
@@ -75,6 +77,7 @@ export function useMistakeCapture(api, files, { onSaved, refresh }) {
   function clearDraft() {
     pending.current = null;
     setText('');
+    setEvidence({ attempt: '', solution: '' });
     setImages([]);
     setSeparate(false);
   }
@@ -114,7 +117,8 @@ export function useMistakeCapture(api, files, { onSaved, refresh }) {
           phase('Reserving');
           await api.createImageCapture(job.recordId, null, [job], signal);
         }
-        const result = await files.upload({ id: job.id, recordId: job.recordId, blob: job.file, onPhase: phase }, signal);
+        const result = await files.upload({ id: job.id, recordId: job.recordId, blob: job.file,
+          attachmentRole: job.role === 'question' ? undefined : job.role, onPhase: phase }, signal);
         if (result.state !== 'ready') throw new Error('Image no longer available');
         setJobs(previous => previous.filter(item => item.id !== job.id));
       } catch (error) {
@@ -132,13 +136,17 @@ export function useMistakeCapture(api, files, { onSaved, refresh }) {
   function save() {
     if (!hasText && !images.length) return;
     return run(async signal => {
-      const split = separate && images.length > 1;
-      const input = JSON.stringify([hasText ? text : null, images.map(image => image.id), split]);
+      const split = !hasEvidence && separate && images.length > 1;
+      const initialEvidence = hasEvidence ? {
+        attempt: evidence.attempt.trim() ? evidence.attempt : null,
+        solution: evidence.solution.trim() ? evidence.solution : null,
+      } : undefined;
+      const input = JSON.stringify([hasText ? text : null, images.map(image => image.id), split, initialEvidence]);
       if (pending.current?.input !== input) pending.current = { id: crypto.randomUUID(), input };
       const recordId = pending.current.id;
       if (hasText) {
-        const record = !split && images.length
-          ? await api.createImageCapture(recordId, text, images, signal)
+        const record = !split && (images.length || initialEvidence)
+          ? await api.createImageCapture(recordId, text, images, signal, initialEvidence)
           : await api.capture({ id: recordId, text }, signal);
         if (signal.aborted) return;
         if (record.workflow === 'inbox' && !record.archived_at) onSaved(record);
@@ -150,7 +158,7 @@ export function useMistakeCapture(api, files, { onSaved, refresh }) {
           return;
         }
       } else if (!split) {
-        await api.createImageCapture(recordId, null, images, signal);
+        await api.createImageCapture(recordId, null, images, signal, initialEvidence);
       }
 
       const batch = images.map(image => ({ ...image, separate: split, phase: 'Waiting',
@@ -165,9 +173,10 @@ export function useMistakeCapture(api, files, { onSaved, refresh }) {
     ? { message: 'Image saved. Other uploads are pending.' } : feedback;
 
   return {
-    text, images, separate, setSeparate, hasText, hasDraft, saving, checking, jobs, feedback: visibleFeedback,
+    text, images, evidence, hasEvidence, separate, setSeparate, hasText, hasDraft, saving, checking, jobs, feedback: visibleFeedback,
     recoveryVersion, save, addImages,
     change(value) { setText(value); setFeedback(null); },
+    changeEvidence(role, value) { setEvidence(previous => ({ ...previous, [role]: value })); },
     removeImage(id) { setImages(previous => previous.filter(image => image.id !== id)); },
     retry(job) { return run(signal => upload([job], signal)); },
     dismiss(id) { setJobs(previous => previous.filter(job => job.id !== id)); },

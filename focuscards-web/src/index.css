@@ -151,6 +151,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
 
 .account-actions { display: flex; align-items: center; gap: 16px; flex-shrink: 0; }
+.language-switch { color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 6px; padding: 4px 6px; font-size: 12px; }
+.language-switch option { color: #18181b; background: #fff; }
+[data-theme="dark"] .language-switch option { color: #f4f4f5; background: #18181b; }
 .theme-switch { display: inline-flex; padding: 3px; gap: 3px; border: 1px solid #333; border-radius: 6px; background: #111; }
 .theme-switch button { display: flex; align-items: center; gap: 5px; border: 0; border-radius: 3px; padding: 5px 9px; font: 11px/1.3 system-ui, sans-serif; color: #a1a1aa; white-space: nowrap; }
 .theme-switch button[aria-pressed="true"] { background: #303030; color: #fff; }

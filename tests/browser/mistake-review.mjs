@@ -36,7 +36,7 @@ test('Pattern and Subject Review schedule independently and preserve the first r
     [occurrence, ownerId, record, `Corrected reasoning ${i + 1}`, i < 3 ? pattern : provisional, 4 - i]);
   }
   const page = await openPage('/', owner, { viewport: { width: 390, height: 850 } });
-  await button(page, '错题复习').click();
+  await button(page, "Mistake Review").click();
   await page.getByRole('heading', { name: 'Mistake Review' }).waitFor();
   await button(page, 'Start scheduled review').click();
   await page.getByText('Pattern Review · 0 of 2 completed', { exact: true }).waitFor();
@@ -191,12 +191,12 @@ test('Pattern and Subject Review schedule independently and preserve the first r
   assert.equal((await db.query('select due_at<=now() as due from mb_review_targets where target_id=$1', [provisional])).rows[0].due, true);
 
   const otherPage = await openPage('/', other);
-  await button(otherPage, '错题复习').click();
+  await button(otherPage, "Mistake Review").click();
   await button(otherPage, 'Start scheduled review').click();
   await otherPage.getByText('No scheduled reviews are due.', { exact: true }).waitFor();
 });
 
-test('Subject Review shows an image-only question and reveals working after the answer', async t => {
+test('Subject Review loads Original Work on request and keeps the solution out of pre-reveal responses', async t => {
   const { db, addAccount, openPage } = await startApp(t);
   const owner = await addAccount('image_review_owner');
   const page = await openPage('/?view=mistake-book', owner, { viewport: { width: 390, height: 850 } });
@@ -211,6 +211,12 @@ test('Subject Review shows an image-only question and reveals working after the 
     const role = document.querySelector('[aria-label="Role for Working.png"]');
     return role?.value === 'attempt' && !role.disabled;
   });
+  const solutionField = page.getByLabel('Correct Solution', { exact: true });
+  const solutionSection = solutionField.locator('xpath=ancestor::section[1]');
+  await solutionSection.getByLabel('Choose attachments').setInputFiles({
+    name: 'Solution.png', mimeType: 'image/png', buffer: png,
+  });
+  await button(page, 'Preview Solution.png').waitFor();
 
   const user = owner.user.id;
   const year = crypto.randomUUID();
@@ -219,23 +225,28 @@ test('Subject Review shows an image-only question and reveals working after the 
   await db.query("insert into mb_years (id,user_id,name) values ($1,$2,'2026')", [year, user]);
   await db.query("insert into mb_courses (id,user_id,year_id,name) values ($1,$2,$3,'Control')", [course, user, year]);
   await db.query("insert into mb_patterns (id,user_id,title) values ($1,$2,'Check initialization')", [pattern, user]);
-  const { rows: [record] } = await db.query('update mb_records set course_id=$1 where user_id=$2 returning id,captured_text', [course, user]);
+  const { rows: [record] } = await db.query(`update mb_records set course_id=$1, original_work_md='My first attempt.',
+    corrected_solution_md='The corrected result is 42.' where user_id=$2 returning id,captured_text`, [course, user]);
   assert.equal(record.captured_text, null);
   await db.query(`insert into mb_occurrences
     (id,user_id,record_id,observed_at,wrong_step,evidence,category,cause,correction,pattern_id,confirmed_at)
     values (gen_random_uuid(),$1,$2,now(),'Used wrong initial state','Working image','reasoning_error',
       'Initial condition was skipped','Set the initial state first.',$3,now())`, [user, record.id, pattern]);
   const { rows: [working] } = await db.query("select id from mb_files where record_id=$1 and attachment_role='attempt'", [record.id]);
+  const { rows: [solution] } = await db.query("select id from mb_files where record_id=$1 and attachment_role='solution'", [record.id]);
 
   await page.reload();
-  await button(page, '错题复习').click();
+  await button(page, "Mistake Review").click();
   await button(page, 'Subject Review').click();
   await page.getByLabel('Academic Year').selectOption(year);
   await page.getByLabel('Course', { exact: true }).selectOption(course);
   const downloads = [];
+  const sections = [];
   page.on('request', request => {
     if (request.url().includes('/functions/v1/mistake-file-download/')) downloads.push(new URL(request.url()).pathname);
+    if (request.url().endsWith('/rpc/mb_review_evidence')) sections.push(request.postDataJSON().p_section);
   });
+  const queueResponse = page.waitForResponse(response => response.url().endsWith('/rpc/mb_review_queue'));
   await button(page, 'Start scheduled review').click();
   const question = page.getByRole('img', { name: 'Question.png', exact: true });
   await question.waitFor();
@@ -243,11 +254,22 @@ test('Subject Review shows an image-only question and reveals working after the 
   assert.equal(downloads.some(path => path.endsWith(working.id)), false);
   assert.equal(await page.getByRole('img', { name: 'Working.png', exact: true }).count(), 0);
   assert.equal(await page.getByText('Set the initial state first.', { exact: true }).count(), 0);
+  assert.deepEqual(sections, ['question']);
+  const queue = await (await queueResponse).text();
+  assert.doesNotMatch(queue, /corrected_solution_md|The corrected result|Solution\.png|original_work_md/);
+
+  await page.getByText('Show Original Work', { exact: true }).click();
+  await page.getByText('My first attempt.', { exact: true }).waitFor();
+  await page.waitForFunction(() => document.querySelector('img[alt="Working.png"]')?.naturalWidth > 0);
+  assert.deepEqual(sections, ['question', 'attempt']);
+  assert.equal(downloads.some(path => path.endsWith(solution.id)), false);
+  assert.equal(await page.getByText('The corrected result is 42.', { exact: true }).count(), 0);
 
   await page.getByLabel('Your answer').fill('I checked the starting state before doing the calculation.');
   await button(page, 'Reveal answer').click();
-  await page.waitForFunction(() => document.querySelector('img[alt="Working.png"]')?.naturalWidth > 0);
-  assert.ok(downloads.some(path => path.endsWith(working.id)));
+  await page.waitForFunction(() => document.querySelector('img[alt="Solution.png"]')?.naturalWidth > 0);
+  assert.ok(downloads.some(path => path.endsWith(solution.id)));
+  await page.getByText('The corrected result is 42.', { exact: true }).waitFor();
   await page.getByText('Set the initial state first.', { exact: true }).waitFor();
   await button(page, 'Familiar').click();
   await page.getByRole('heading', { name: 'Session complete' }).waitFor();
@@ -256,10 +278,23 @@ test('Subject Review shows an image-only question and reveals working after the 
   await page.getByText('Review history', { exact: true }).click();
   await page.getByText('Scheduled review · Familiar', { exact: true }).click();
   await page.getByText('I checked the starting state before doing the calculation.', { exact: true }).waitFor();
-  await page.getByText('Images: Question.png (question), Working.png (attempt)', { exact: true }).waitFor();
+  await page.getByText(/Images: .*Question.png \(question\).*Working.png \(attempt\).*Solution.png \(solution\)/).waitFor();
   await button(page, 'Check initialization').click();
   await page.getByText('Review history', { exact: true }).click();
   await page.getByText('No review history yet.', { exact: true }).waitFor();
+
+  await button(page, 'Review').click();
+  sections.length = 0;
+  downloads.length = 0;
+  await button(page, 'Start scheduled review').click();
+  await question.waitFor();
+  assert.deepEqual(sections, ['question']);
+  assert.equal(await page.getByText('The corrected result is 42.', { exact: true }).count(), 0);
+  assert.equal(downloads.some(path => path.endsWith(solution.id)), false);
+  await page.getByLabel('Your answer').fill('Read the initial state first.');
+  await button(page, 'Reveal answer').click();
+  await page.getByText('The corrected result is 42.', { exact: true }).waitFor();
+  assert.ok(sections.includes('answer'));
 });
 
 test('Review history preserves material, and only a genuinely new direct mistake requests reassessment', async t => {

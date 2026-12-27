@@ -1,3 +1,4 @@
+import { useTranslation } from "../../locale/languageContext.js";
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase.js';
 import { createMistakeFilesApi } from '../../lib/mistakeBook/files.js';
@@ -35,17 +36,19 @@ function localObservationTime(value) {
 }
 
 function RuleSection({ children, optional }) {
+  const { t } = useTranslation();
   return <details className="rounded border border-gray-200 p-2 dark:border-gray-700">
-    <summary className="cursor-pointer font-medium">Rule{optional && ' (optional)'}</summary>
+    <summary className="cursor-pointer font-medium">{t("Rule")}{optional && ' (optional)'}</summary>
     <div className="mt-2">{children}</div>
   </details>;
 }
 
 function DiagnosisFields({ item, fields }) {
+  const { t } = useTranslation();
   return <dl className="grid gap-2 sm:grid-cols-2">
     {fields.map(([key, label]) => item?.[key] && <div key={key} className="min-w-0">
-      <dt className="font-medium">{label}</dt>
-      <dd className="whitespace-pre-wrap wrap-anywhere">{key === 'category' ? categoryNames[item[key]] : item[key]}</dd>
+      <dt className="font-medium">{t(label)}</dt>
+      <dd className="whitespace-pre-wrap wrap-anywhere">{key === 'category' ? t(categoryNames[item[key]]) : item[key]}</dd>
     </div>)}
   </dl>;
 }
@@ -60,14 +63,15 @@ export function DiagnosisText({ item, showWrongStep = true }) {
 }
 
 function CitationList({ sources, documents, files }) {
+  const { t } = useTranslation();
   if (!sources?.length) return null;
-  return <ul aria-label="Mistake instance citations" className="space-y-2">
+  return <ul aria-label={t("Mistake instance citations")} className="space-y-2">
     {sources.map((source, index) => {
       const doc = documents.get(source.document_id);
       const locator = [source.page && `Page ${source.page}`, source.question && `Question ${source.question}`].filter(Boolean).join(' · ');
       return <li className="flex flex-wrap items-start gap-x-2 rounded border border-gray-200 p-2 dark:border-gray-700" key={index}>
         <div className="min-w-0 flex-1 wrap-anywhere">
-          <p className="font-medium">{doc?.title ?? 'Library document'}</p>
+          <p className="font-medium">{doc?.title ?? t("Library document")}</p>
           {locator && <p>{locator}</p>}
           {source.note && <p className="whitespace-pre-wrap">{source.note}</p>}
         </div>
@@ -78,15 +82,16 @@ function CitationList({ sources, documents, files }) {
 }
 
 function DiagnosisHistory({ entries, documents, files }) {
+  const { t } = useTranslation();
   if (!entries.length) return null;
   return <details>
-    <summary className="cursor-pointer">Diagnosis history</summary>
+    <summary className="cursor-pointer">{t("Diagnosis history")}</summary>
     <ul className="mt-2 space-y-2">
       {entries.map(entry => <li key={entry.id} className="rounded border border-gray-200 p-2 dark:border-gray-700">
-        <p>{actionNames[entry.action]} · <time dateTime={entry.created_at}>{new Date(entry.created_at).toLocaleString()}</time></p>
+        <p>{t(actionNames[entry.action])} · <time dateTime={entry.created_at}>{new Date(entry.created_at).toLocaleString()}</time></p>
         {entry.reason && <p className="whitespace-pre-wrap wrap-anywhere">{entry.reason}</p>}
         <details className="mt-2">
-          <summary className="cursor-pointer">Diagnosis at this change</summary>
+          <summary className="cursor-pointer">{t("Diagnosis at this change")}</summary>
           <DiagnosisText item={entry.after} />
           <CitationList sources={entry.after.sources} documents={documents} files={files} />
         </details>
@@ -96,14 +101,15 @@ function DiagnosisHistory({ entries, documents, files }) {
 }
 
 function MembershipHistory({ entries }) {
+  const { t } = useTranslation();
   if (!entries?.length) return null;
   return <details>
-    <summary className="cursor-pointer">Pattern membership history</summary>
+    <summary className="cursor-pointer">{t("Pattern membership history")}</summary>
     <ul className="mt-2 space-y-1">
       {entries.map(entry => <li key={entry.id}>
         <p>{entry.action === 'reassign'
-          ? `Reassigned from ${entry.previous_pattern_title ?? 'Unavailable Pattern'} to ${entry.new_pattern_title ?? 'Unavailable Pattern'}`
-          : `Membership voided (previously ${entry.previous_pattern_title ?? 'Unavailable Pattern'})`}
+          ? t("Reassigned from {} to {}", entry.previous_pattern_title ?? 'Unavailable Pattern', entry.new_pattern_title ?? 'Unavailable Pattern')
+          : t("Membership voided (previously {})", entry.previous_pattern_title ?? 'Unavailable Pattern')}
           {' · '}<time dateTime={entry.created_at}>{new Date(entry.created_at).toLocaleString()}</time></p>
       </li>)}
     </ul>
@@ -111,6 +117,7 @@ function MembershipHistory({ entries }) {
 }
 
 function CitationEditor({ citations, catalog, courseId, failure, setCitations }) {
+  const { t } = useTranslation();
   const id = useId();
   const [crossCourse, setCrossCourse] = useState(false);
   const ready = catalog?.documents.filter(doc => doc.state === 'ready') ?? [];
@@ -120,42 +127,41 @@ function CitationEditor({ citations, catalog, courseId, failure, setCitations })
     setCitations(previous => previous.map((row, position) => position === index ? { ...row, ...change } : row));
   }
   return <fieldset className="space-y-2">
-    <legend className="font-medium">Course Library citations</legend>
-    {failure && <p role="alert">Could not load Course Library documents.</p>}
-    {!catalog && !failure && <p role="status">Loading documents…</p>}
+    <legend className="font-medium">{t("Course Library citations")}</legend>
+    {failure && <p role="alert">{t("Could not load Course Library documents.")}</p>}
+    {!catalog && !failure && <p role="status">{t("Loading documents…")}</p>}
     {catalog && courseId && <label className="flex items-center gap-2">
-      <input type="checkbox" checked={crossCourse} onChange={event => setCrossCourse(event.target.checked)} /> Browse other courses
-    </label>}
-    {catalog && !visible.length && <p>No ready documents in this selection.</p>}
+      <input type="checkbox" checked={crossCourse} onChange={event => setCrossCourse(event.target.checked)} /> {t("Browse other courses")}</label>}
+    {catalog && !visible.length && <p>{t("No ready documents in this selection.")}</p>}
     {citations.map((source, index) => <div key={source.key} className="space-y-2 rounded border border-gray-200 p-2 dark:border-gray-700">
       <div>
-        <label htmlFor={`${id}-${source.key}`} className="block">Citation {index + 1} document</label>
+        <label htmlFor={`${id}-${source.key}`} className="block">{t("Citation")} {index + 1} {t("document")}</label>
         <select id={`${id}-${source.key}`} className={control} value={source.document_id} onChange={event => update(index, { document_id: event.target.value })}>
-          <option value="">Choose a document</option>
+          <option value="">{t("Choose a document")}</option>
           {source.document_id && !visible.some(doc => doc.id === source.document_id) && <option value={source.document_id}>
-            {ready.find(doc => doc.id === source.document_id)?.title ?? 'Existing document'}
+            {ready.find(doc => doc.id === source.document_id)?.title ?? t("Existing document")}
           </option>}
           {visible.map(doc => <option key={doc.id} value={doc.id}>{documentPath(catalog, doc)} / {doc.title}</option>)}
         </select>
       </div>
       <div className="grid gap-2 sm:grid-cols-2">
-        <label>Page number<input className={control} type="number" min={1} max={2147483647} value={source.page ?? ''}
+        <label>{t("Page number")}<input className={control} type="number" min={1} max={2147483647} value={source.page ?? ''}
           onChange={event => update(index, { page: event.target.value })} /></label>
-        <label>Question locator<input className={control} maxLength={120} value={source.question ?? ''}
+        <label>{t("Question locator")}<input className={control} maxLength={120} value={source.question ?? ''}
           onChange={event => update(index, { question: event.target.value })} /></label>
       </div>
-      <label className="block">Citation note<input className={control} maxLength={1000} value={source.note ?? ''}
+      <label className="block">{t("Citation note")}<input className={control} maxLength={1000} value={source.note ?? ''}
         onChange={event => update(index, { note: event.target.value })} /></label>
-      <button type="button" className="underline" onClick={() => setCitations(previous => previous.filter((_, position) => position !== index))}>
-        Remove citation {index + 1}
+      <button type="button" className="underline" onClick={() => setCitations(previous => previous.filter((_, position) => position !== index))}>{t("Remove citation")} {index + 1}
       </button>
     </div>)}
     <button type="button" className={button} disabled={!visible.length || citations.length >= 20}
-      onClick={() => setCitations(previous => [...previous, { key: crypto.randomUUID(), document_id: '' }])}>Add citation</button>
+      onClick={() => setCitations(previous => [...previous, { key: crypto.randomUUID(), document_id: '' }])}>{t("Add citation")}</button>
   </fieldset>;
 }
 
 function OccurrenceEditor({ editor, recordRevision, patterns, catalog, courseId, catalogError, busy, save, close, onDirtyChange }) {
+  const { t } = useTranslation();
   const item = editor.item;
   const storedTime = item?.observed_at ? localObservationTime(item.observed_at) : '';
   const [observed, setObserved] = useState(storedTime);
@@ -201,13 +207,13 @@ function OccurrenceEditor({ editor, recordRevision, patterns, catalog, courseId,
     const onChange = event => setDraft({ ...draft, [key]: event.target.value });
     return <div key={key}>
       <div className="flex min-h-6 items-center gap-2">
-        <label htmlFor={id}>{label}</label>
-        {fieldHelp[key] && <ClassificationHelp label={label} intro={fieldHelp[key]}
+        <label htmlFor={id}>{t(label)}</label>
+        {fieldHelp[key] && <ClassificationHelp label={t(label)} intro={fieldHelp[key]}
           options={key === 'category' ? errorCategories : []} />}
       </div>
       {key === 'category' ? <select id={id} className={control} value={draft[key]} onChange={onChange}>
-        <option value="">Choose a category</option>
-        {errorCategories.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+        <option value="">{t("Choose a category")}</option>
+        {errorCategories.map(({ id, name }) => <option key={id} value={id}>{t(name)}</option>)}
       </select> : <textarea id={id} className={control} rows={2} maxLength={4000} value={draft[key]} onChange={onChange} />}
     </div>;
   }
@@ -221,7 +227,7 @@ function OccurrenceEditor({ editor, recordRevision, patterns, catalog, courseId,
     if (action === 'void' && reason.trim()) send('void');
   }}>
     <fieldset disabled={busy} className="space-y-3">
-      <legend id={heading} className="font-semibold">{voiding ? 'Void mistake instance' : correcting ? 'Correct diagnosis' : 'Mistake instance draft'}</legend>
+      <legend id={heading} className="font-semibold">{voiding ? t("Void mistake instance") : correcting ? t("Correct diagnosis") : t("Mistake instance draft")}</legend>
       {!voiding && <>
         <div className="grid gap-3 sm:grid-cols-2">
           {diagnosisFields.map(renderField)}
@@ -231,44 +237,44 @@ function OccurrenceEditor({ editor, recordRevision, patterns, catalog, courseId,
         </RuleSection>
         <CitationEditor citations={citations} catalog={catalog} courseId={courseId} failure={catalogError} setCitations={setCitations} />
         {!correcting && <>
-          <label className="block">When the mistake happened
-            <input className={control} type="datetime-local" value={observed} max={localObservationTime(Date.now())}
+          <label className="block">{t("When the mistake happened")}<input className={control} type="datetime-local" value={observed} max={localObservationTime(Date.now())}
               onChange={event => setObserved(event.target.value)} />
-            <span className="mt-1 block text-xs text-gray-600 dark:text-gray-400">For a historical mistake, enter its original date and time. An empty field uses the record date.</span>
+            <span className="mt-1 block text-xs text-gray-600 dark:text-gray-400">{t("For a historical mistake, enter its original date and time. An empty field uses the record date.")}</span>
           </label>
-          <div><label htmlFor={`${heading}-pattern`} className="block">Primary Pattern</label>
+          <div><label htmlFor={`${heading}-pattern`} className="block">{t("Primary Pattern")}</label>
           <select id={`${heading}-pattern`} className={control} value={pattern} onChange={event => {
             setPattern(event.target.value);
             if (event.target.value === 'new' && !title) setTitle(draft.wrong_step.trim().slice(0, 180));
           }}>
-            <option value="">Choose a Pattern to confirm</option>
-            <option value="new">Create Pattern</option>
+            <option value="">{t("Choose a Pattern to confirm")}</option>
+            <option value="new">{t("Create Pattern")}</option>
             {patterns.filter(existing => !existing.retired_at).map(existing => <option key={existing.id} value={existing.id}>
               {existing.title}
             </option>)}
           </select></div>
-          {pattern === 'new' && <label className="block">Pattern title<input className={control} maxLength={180}
+          {pattern === 'new' && <label className="block">{t("Pattern title")}<input className={control} maxLength={180}
             value={title} onChange={event => setTitle(event.target.value)} /></label>}
         </>}
-        {!complete && <p className="text-xs text-gray-600 dark:text-gray-400">Complete the diagnosis fields and select a document for each citation before confirming.</p>}
+        {!complete && <p className="text-xs text-gray-600 dark:text-gray-400">{t("Complete the diagnosis fields and select a document for each citation before confirming.")}</p>}
       </>}
-      {(voiding || correcting) && <label className="block">{voiding ? 'Reason for voiding' : 'Reason for correction'}
+      {(voiding || correcting) && <label className="block">{voiding ? t("Reason for voiding") : t("Reason for correction")}
         <textarea className={control} rows={2} maxLength={1000} value={reason} onChange={event => setReason(event.target.value)} />
       </label>}
       <div className="flex flex-wrap gap-2">
-        {voiding ? <button type="submit" className={primary} value="void" disabled={!reason.trim()}>Confirm void</button> : <>
-          {!correcting && <button type="submit" className={button} value="draft" disabled={!validCitations}>Save mistake instance draft</button>}
+        {voiding ? <button type="submit" className={primary} value="void" disabled={!reason.trim()}>{t("Confirm void")}</button> : <>
+          {!correcting && <button type="submit" className={button} value="draft" disabled={!validCitations}>{t("Save mistake instance draft")}</button>}
           <button type="submit" className={primary} value="confirm" disabled={!canConfirm}>
-            {correcting ? 'Confirm correction' : 'Confirm mistake instance'}
+            {correcting ? t("Confirm correction") : t("Confirm mistake instance")}
           </button>
         </>}
-        <button type="button" className={button} onClick={close}>Cancel</button>
+        <button type="button" className={button} onClick={close}>{t("Cancel")}</button>
       </div>
     </fieldset>
   </form>;
 }
 
 export default function Occurrences({ api, userId, record, disabled, save, finish, feedback, onDirtyChange, openPattern, className }) {
+  const { t } = useTranslation();
   const library = useMemo(() => createMistakeLibraryApi(supabase, userId), [userId]);
   const files = useMemo(() => createMistakeFilesApi(supabase, userId), [userId]);
   const [data, setData] = useState(null);
@@ -350,32 +356,32 @@ export default function Occurrences({ api, userId, record, disabled, save, finis
 
   return <section className={`${className} space-y-3`} aria-labelledby="error-occurrences-heading">
     <header className="flex flex-wrap items-center justify-between gap-2">
-      <h2 id="error-occurrences-heading" className="font-semibold">Mistake instances</h2>
+      <h2 id="error-occurrences-heading" className="font-semibold">{t("Mistake instances")}</h2>
       <button type="button" className={button} disabled={locked || !!editor || !!membershipEditor} onClick={() => {
-        if (items.length && !window.confirm('Add a separate mistake instance? Use Correct diagnosis to edit an existing one.')) return;
+        if (items.length && !window.confirm(t("Add a separate mistake instance? Use Correct diagnosis to edit an existing one."))) return;
         setEditor({ id: crypto.randomUUID(), mode: 'draft' });
-      }}>{items.length ? 'Add separate mistake instance' : 'Add mistake instance'}</button>
+      }}>{items.length ? t("Add separate mistake instance") : t("Add mistake instance")}</button>
     </header>
-    {failure ? <p role="alert">Could not load diagnoses. <button type="button" className="underline"
-      onClick={() => setRetry(value => value + 1)}>Retry diagnoses</button></p>
-      : loading ? <p role="status">Loading diagnoses…</p> : null}
-    {feedback && <p role={feedback.error ? 'alert' : 'status'}>{feedback.message}</p>}
-    {membershipFeedback && <p role={membershipFeedback.error ? 'alert' : 'status'}>{membershipFeedback.message}</p>}
-    {!!items.length && <ul className="space-y-3" aria-label="Mistake instances">
+    {failure ? <p role="alert">{t("Could not load diagnoses.")} <button type="button" className="underline"
+      onClick={() => setRetry(value => value + 1)}>{t("Retry diagnoses")}</button></p>
+      : loading ? <p role="status">{t("Loading diagnoses…")}</p> : null}
+    {feedback && <p role={feedback.error ? 'alert' : 'status'}>{t(feedback.message)}</p>}
+    {membershipFeedback && <p role={membershipFeedback.error ? 'alert' : 'status'}>{t(membershipFeedback.message)}</p>}
+    {!!items.length && <ul className="space-y-3" aria-label={t("Mistake instances")}>
       {items.map(item => <li key={item.id} className="space-y-2 rounded-md border border-gray-200 p-3 dark:border-gray-700">
         <p className="flex flex-wrap justify-between gap-2 font-medium">
-          <span className="wrap-anywhere">{item.wrong_step || 'Incomplete mistake instance'}</span>
-          <span>{item.voided_at ? 'Voided' : item.confirmed_at ? 'Confirmed' : 'Draft'}</span>
+          <span className="wrap-anywhere">{item.wrong_step || t("Incomplete mistake instance")}</span>
+          <span>{item.voided_at ? t("Voided") : item.confirmed_at ? t("Confirmed") : t("Draft")}</span>
         </p>
-        {item.pattern_id && !item.membership_voided_at && <p>Primary Pattern: <button type="button" className="underline disabled:opacity-50"
+        {item.pattern_id && !item.membership_voided_at && <p>{t("Primary Pattern:")} <button type="button" className="underline disabled:opacity-50"
           disabled={disabled} onClick={() => openPattern(item.pattern_id)}>{patterns.get(item.pattern_id)}</button></p>}
-        {item.pattern_id && item.membership_voided_at && <p>Primary Pattern: Unassigned (membership voided; previously {patterns.get(item.pattern_id)})</p>}
+        {item.pattern_id && item.membership_voided_at && <p>{t("Primary Pattern: Unassigned (membership voided; previously")} {patterns.get(item.pattern_id)})</p>}
         <DiagnosisText item={item} showWrongStep={false} />
         <CitationList sources={item.sources} documents={documents} files={files} />
         <DiagnosisHistory entries={item.history} documents={documents} files={files} />
         <MembershipHistory entries={item.membership_history} />
         {item.confirmed_at && <ReviewHistory api={api} kind="occurrence" target={item.id} />}
-        {membershipEditor === item.id && <form aria-label="Reassign Pattern" className="space-y-2 rounded border border-gray-200 p-2 dark:border-gray-700"
+        {membershipEditor === item.id && <form aria-label={t("Reassign Pattern")} className="space-y-2 rounded border border-gray-200 p-2 dark:border-gray-700"
           onSubmit={event => {
             event.preventDefault();
             if (!membershipPattern || (membershipPattern === 'new' && !membershipNewTitle.trim())) return;
@@ -384,8 +390,7 @@ export default function Occurrences({ api, userId, record, disabled, save, finis
               : api.reassignOccurrencePattern(item.id, item.revision, membershipPattern, signal),
             'Pattern membership updated.');
           }}>
-          <label className="block">New Primary Pattern
-            <select className={control} value={membershipPattern} disabled={membershipBusy}
+          <label className="block">{t("New Primary Pattern")}<select className={control} value={membershipPattern} disabled={membershipBusy}
               onChange={event => {
                 const value = event.target.value;
                 setMembershipPattern(value);
@@ -393,46 +398,43 @@ export default function Occurrences({ api, userId, record, disabled, save, finis
                   setMembershipNewTitle((item.wrong_step ?? '').trim().slice(0, 180));
                 }
               }}>
-              <option value="">Choose a Pattern</option>
+              <option value="">{t("Choose a Pattern")}</option>
               {(data?.patterns ?? []).filter(pattern => !pattern.retired_at
                 && (item.membership_voided_at || pattern.id !== item.pattern_id)).map(pattern => <option key={pattern.id} value={pattern.id}>
                 {pattern.title}
               </option>)}
-              <option value="new">Create new Pattern</option>
+              <option value="new">{t("Create new Pattern")}</option>
             </select>
           </label>
-          {membershipPattern === 'new' && <label className="block">New Pattern title
-            <input className={control} value={membershipNewTitle} maxLength={180} disabled={membershipBusy}
+          {membershipPattern === 'new' && <label className="block">{t("New Pattern title")}<input className={control} value={membershipNewTitle} maxLength={180} disabled={membershipBusy}
               onChange={event => setMembershipNewTitle(event.target.value)} />
           </label>}
           <div className="flex flex-wrap gap-2">
             <button type="submit" className={primary}
-              disabled={!membershipPattern || (membershipPattern === 'new' && !membershipNewTitle.trim()) || membershipBusy}>
-              Confirm reassignment
-            </button>
+              disabled={!membershipPattern || (membershipPattern === 'new' && !membershipNewTitle.trim()) || membershipBusy}>{t("Confirm reassignment")}</button>
             <button type="button" className={button} disabled={membershipBusy}
-              onClick={() => { setMembershipEditor(null); setMembershipPattern(''); setMembershipNewTitle(''); }}>Cancel</button>
+              onClick={() => { setMembershipEditor(null); setMembershipPattern(''); setMembershipNewTitle(''); }}>{t("Cancel")}</button>
           </div>
         </form>}
         {!item.voided_at && <div className="flex flex-wrap gap-2">
           <button type="button" className={button} disabled={locked || !!editor} onClick={() => setEditor({
             id: item.id, item, mode: item.confirmed_at ? 'correct' : 'draft',
-          })}>{item.confirmed_at ? 'Correct diagnosis' : 'Edit mistake instance draft'}</button>
+          })}>{item.confirmed_at ? t("Correct diagnosis") : t("Edit mistake instance draft")}</button>
           <button type="button" className={button} disabled={locked || !!editor}
-            onClick={() => setEditor({ id: item.id, item, mode: 'void' })}>{item.confirmed_at ? 'Void mistake instance' : 'Discard draft'}</button>
+            onClick={() => setEditor({ id: item.id, item, mode: 'void' })}>{item.confirmed_at ? t("Void mistake instance") : t("Discard draft")}</button>
           {item.confirmed_at && <button type="button" className={button}
             disabled={locked || !!editor || !!membershipEditor} onClick={() => {
               setMembershipFeedback(null);
               setMembershipPattern('');
               setMembershipNewTitle('');
               setMembershipEditor(membershipEditor === item.id ? null : item.id);
-            }}>Reassign Pattern</button>}
+            }}>{t("Reassign Pattern")}</button>}
           {item.confirmed_at && !item.membership_voided_at && <button type="button" className={button}
             disabled={locked || !!editor || !!membershipEditor} onClick={() => {
-              if (!window.confirm(`Void the Pattern membership for “${item.wrong_step || 'this mistake instance'}”? The mistake instance and its diagnosis will remain.`)) return;
+              if (!window.confirm(t("Void the Pattern membership for “{}”? The mistake instance and its diagnosis will remain.", item.wrong_step || 'this mistake instance'))) return;
               void changeMembership(signal => api.voidOccurrencePattern(item.id, item.revision, signal),
                 'Pattern membership voided.');
-            }}>Void Pattern membership</button>}
+            }}>{t("Void Pattern membership")}</button>}
         </div>}
       </li>)}
     </ul>}
@@ -442,11 +444,11 @@ export default function Occurrences({ api, userId, record, disabled, save, finis
         if (await save(draft)) { setEditor(null); setRetry(value => value + 1); }
       }} />}
     <div className="flex flex-wrap items-center gap-3">
-      <button type="button" className={primary} disabled={locked || !!editor || !canFinish} onClick={() => void finish()}>Finish</button>
-      {!hasConfirmed ? <p>Confirm a mistake instance to finish this record.</p>
-        : !record.kind ? <p>Choose a record type before finishing.</p>
-          : hasDrafts ? <p>Confirm or discard the remaining drafts before finishing.</p>
-            : record.workflow === 'complete' ? <p>Diagnosis complete.</p> : null}
+      <button type="button" className={primary} disabled={locked || !!editor || !canFinish} onClick={() => void finish()}>{t("Finish")}</button>
+      {!hasConfirmed ? <p>{t("Confirm a mistake instance to finish this record.")}</p>
+        : !record.kind ? <p>{t("Choose a record type before finishing.")}</p>
+          : hasDrafts ? <p>{t("Confirm or discard the remaining drafts before finishing.")}</p>
+            : record.workflow === 'complete' ? <p>{t("Diagnosis complete.")}</p> : null}
     </div>
   </section>;
 }

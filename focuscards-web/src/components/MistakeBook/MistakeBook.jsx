@@ -1,3 +1,4 @@
+import { useTranslation } from "../../locale/languageContext.js";
 import { useState } from 'react';
 import { useMistakeBook } from '../../hooks/useMistakeBook.js';
 import QuickCapture from './QuickCapture.jsx';
@@ -12,6 +13,7 @@ import MistakeReview from './MistakeReview.jsx';
 import WorkspaceLayout from '../WorkspaceLayout.jsx';
 
 export default function MistakeBook({ userId, navigation, initialView = 'inbox' }) {
+  const { t } = useTranslation();
   const [view, setView] = useState(initialView);
   const [id, setId] = useState(null);
   const [returned, setReturned] = useState(false);
@@ -32,7 +34,7 @@ export default function MistakeBook({ userId, navigation, initialView = 'inbox' 
   const leaveMessage = [reviewWarning, captureWarning].filter(Boolean).join('\n');
 
   function switchView(key) {
-    if (key === view || (reviewWarning && !window.confirm(reviewWarning))) return;
+    if (key === view || (reviewWarning && !window.confirm(t(reviewWarning)))) return;
     setReviewActive(false);
     setLibraryTarget(null); setPatternTarget(null); setKnowledgeGapTarget(null); setView(key);
   }
@@ -63,15 +65,15 @@ export default function MistakeBook({ userId, navigation, initialView = 'inbox' 
     onBack={() => { setReturned(true); setId(null); }} />;
 
   return (
-    <WorkspaceLayout navigation={navigation} busy={busy} bookPage={title} leaveMessage={leaveMessage}>
+    <WorkspaceLayout navigation={navigation} busy={busy} bookPage={t(title)} leaveMessage={leaveMessage}>
       <main className="h-full overflow-y-auto bg-gray-50 dark:bg-gray-900">
-        <h1 className="sr-only">Mistake Book</h1>
+        <h1 className="sr-only">{t("Mistake Book")}</h1>
         <div className={`${['library', 'patterns', 'gaps'].includes(view) ? 'max-w-5xl' : 'max-w-3xl'} mx-auto px-4 sm:px-6 pt-6 sm:pt-10 pb-12`}>
           {view !== 'review' && <>
             <QuickCapture {...capture} focusOnMount={!returned} />
             <CaptureRecovery api={files} userId={userId} version={capture.recoveryVersion} onRecovered={capture.recovered} />
           </>}
-          <div className={`card-views ${view === 'review' ? '' : 'mt-8'} flex-wrap gap-2`} role="group" aria-label="Mistake Book lists">
+          <div className={`card-views ${view === 'review' ? '' : 'mt-8'} flex-wrap gap-2`} role="group" aria-label={t("Mistake Book lists")}>
             {[['inbox', 'Inbox'], ['all', 'All Records'], ['archive', 'Archive'], ['library', 'Course Library'], ['patterns', 'Patterns'], ['gaps', 'Knowledge Gaps'], ['review', 'Review']].map(([key, name]) => (
               <button type="button" key={key} aria-pressed={view === key} autoFocus={returned && view === key}
                 disabled={busy} onClick={() => switchView(key)}
@@ -88,7 +90,7 @@ export default function MistakeBook({ userId, navigation, initialView = 'inbox' 
               openGap={openKnowledgeGap} openRecord={setId} />
             : view === 'review' ? <MistakeReview userId={userId} files={files} onBusy={setReviewBusy} onActive={setReviewActive} />
             : <MistakeRecordList key={view} {...list} api={api} filters={filters} onSearch={setFilters}
-              view={view} title={title} openRecord={setId} openEvidence={() => openPattern('evidence')}
+              view={view} title={t(title)} openRecord={setId} openEvidence={() => openPattern('evidence')}
               busy={capture.saving} onBatchBusy={setBatchBusy} />}
         </div>
       </main>

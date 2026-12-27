@@ -31,7 +31,6 @@ async function temporaryScreenshots(t) {
     await page.screenshot({ path, animations: 'disabled' });
   };
 }
-
 export async function startApp(t, { enabled = true } = {}) {
   const shot = await temporaryScreenshots(t);
   const db = new PGlite();
@@ -231,6 +230,8 @@ function execute(tx, { pathname, searchParams: params }, body) {
     case '/rest/v1/rpc/mb_review_history':
       return tx.query('select mb_review_history($1,$2,$3,$4,$5) as scalar_result',
         [body.p_kind, body.p_target, body.p_before_at, body.p_before_type, body.p_before_id]);
+    case '/rest/v1/rpc/mb_review_evidence':
+      return tx.query('select mb_review_evidence($1,$2) as scalar_result', [body.p_example_id, body.p_section]);
     case '/rest/v1/rpc/mb_review_queue':
       return tx.query('select mb_review_queue($1,$2,$3,$4,$5,$6,$7) as scalar_result',
         [body.p_kind, body.p_course, body.p_practice, body.p_session, body.p_text, body.p_after_due, body.p_after_target]);
@@ -334,6 +335,10 @@ function execute(tx, { pathname, searchParams: params }, body) {
     case '/rest/v1/rpc/mb_renew_record_image_reservation':
       return tx.query('select * from mb_renew_record_image_reservation($1)', [body.p_id]);
     case '/rest/v1/rpc/mb_reserve_record_attachment':
+      if (Object.hasOwn(body, 'p_attachment_role')) {
+        return tx.query('select * from mb_reserve_record_attachment($1,$2,$3,$4,$5,$6)',
+          [body.p_id, body.p_record_id, body.p_original_filename, body.p_media_type, body.p_expected_bytes, body.p_attachment_role]);
+      }
       return tx.query('select * from mb_reserve_record_attachment($1,$2,$3,$4,$5)',
         [body.p_id, body.p_record_id, body.p_original_filename, body.p_media_type, body.p_expected_bytes]);
     case '/rest/v1/rpc/mb_finalize_file':
@@ -371,7 +376,15 @@ function execute(tx, { pathname, searchParams: params }, body) {
       return tx.query('select mb_dashboard_counts() as scalar_result');
     case '/rest/v1/rpc/mb_create_record':
       return tx.query('select * from mb_create_record($1, $2)', [body.p_id, body.p_captured_text]);
+    case '/rest/v1/rpc/mb_capture_with_evidence':
+      return tx.query('select * from mb_capture_with_evidence($1,$2,$3,$4,$5)',
+        [body.p_id, body.p_captured_text, JSON.stringify(body.p_images), body.p_original_work_md, body.p_corrected_solution_md]);
     case '/rest/v1/rpc/mb_save_record_draft':
+      if (Object.hasOwn(body, 'p_original_work_md')) {
+        return tx.query('select * from mb_save_record_draft($1,$2,$3,$4,$5,$6)',
+          [body.p_id, body.p_expected_revision, body.p_question_source, body.p_question_md,
+            body.p_corrected_solution_md, body.p_original_work_md]);
+      }
       return tx.query('select * from mb_save_record_draft($1, $2, $3, $4, $5)', [
         body.p_id, body.p_expected_revision, body.p_question_source,
         body.p_question_md, body.p_corrected_solution_md,

@@ -1,8 +1,10 @@
+import { useTranslation } from "../../locale/languageContext.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { attachmentTypes, createMistakeFilesApi, matchesAttachment, needsUpload, validateAttachment } from '../../lib/mistakeBook/files.js';
 import { imageFormats, isImage } from '../../lib/mistakeBook/images.js';
 import { supabase } from '../../lib/supabase.js';
 import { useImageReorder } from '../../hooks/useImageReorder.js';
+import ImageThumbnail from './ImageThumbnail.jsx';
 
 const formats = Object.keys(attachmentTypes).join(',');
 const button = 'rounded-md border border-gray-300 dark:border-gray-600 px-2.5 py-1.5 text-sm disabled:opacity-50';
@@ -28,6 +30,7 @@ function saveAttachment(blob, filename) {
 }
 
 function Preview({ api, file, close }) {
+  const { t } = useTranslation();
   const dialog = useRef(null);
   const [result, setResult] = useState(null);
   const [attempt, setAttempt] = useState(0);
@@ -59,24 +62,38 @@ function Preview({ api, file, close }) {
     className="m-auto w-[calc(100%-2rem)] max-w-3xl max-h-[90dvh] rounded-xl border border-gray-200 bg-white p-4 text-gray-900 shadow-xl backdrop:bg-black/60 dark:border-gray-700 dark:bg-gray-900 dark:text-gray-100">
     <header className="mb-4 flex items-start justify-between gap-3">
       <h3 id="attachment-preview-title" className="min-w-0 wrap-anywhere font-semibold">{file.original_filename}</h3>
-      <button type="button" className={button} autoFocus onClick={close}>Close preview</button>
+      <button type="button" className={button} autoFocus onClick={close}>{t("Close preview")}</button>
     </header>
-    {!result && <p role="status">Loading attachment…</p>}
+    {!result && <p role="status">{t("Loading attachment…")}</p>}
     {result?.error && <div className="space-y-2">
-      <p role="alert">{result.error}</p>
-      <button type="button" className={button} onClick={() => { setResult(null); setAttempt(value => value + 1); }}>Retry preview</button>
+      <p role="alert">{t(result.error)}</p>
+      <button type="button" className={button} onClick={() => { setResult(null); setAttempt(value => value + 1); }}>{t("Retry preview")}</button>
     </div>}
     {result?.url && (pdf
-      ? <iframe title={`PDF preview of ${file.original_filename}`} src={result.url}
+      ? <iframe title={t("PDF preview of {}", file.original_filename)} src={result.url}
           className="h-[60dvh] w-full rounded border border-gray-200 dark:border-gray-700" />
       : <img alt={file.original_filename} src={result.url} className="mx-auto h-auto max-h-[65dvh] max-w-full object-contain"
           onError={() => setResult({ error: 'This image could not be displayed.' })} />)}
     {result?.url && pdf && <a className={`${button} mt-3 inline-block`} href={result.url}
-      download={file.original_filename}>Download PDF</a>}
+      download={file.original_filename}>{t("Download PDF")}</a>}
   </dialog>;
 }
 
-export default function Attachments({ userId, recordId, recovery = false, imageOnly = false, onChanged }) {
+function AttachmentThumbnail({ api, file }) {
+  const [blob, setBlob] = useState(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    api.readAttachment(file, controller.signal).then(value => {
+      if (!controller.signal.aborted) setBlob(value);
+    }).catch(() => { /* The Preview action can retry the download. */ });
+    return () => controller.abort();
+  }, [api, file]);
+  return blob && <ImageThumbnail blob={blob} />;
+}
+
+export default function Attachments({ userId, recordId, recovery = false, imageOnly = false, onChanged,
+  role, version, children }) {
+  const { t } = useTranslation();
   const api = useMemo(() => createMistakeFilesApi(supabase, userId), [userId]);
   const [files, setFiles] = useState(null);
   const [queue, setQueue] = useState([]);
@@ -89,6 +106,7 @@ export default function Attachments({ userId, recordId, recovery = false, imageO
   const downloadRequests = useRef(new Map());
   const previewId = useRef(null);
   const picker = useRef(null);
+  const lastVersion = useRef(version);
 
   const refresh = useCallback(async signal => {
     try {
@@ -132,6 +150,12 @@ export default function Attachments({ userId, recordId, recovery = false, imageO
       request.current = null;
     };
   }, [run, refresh]);
+
+  useEffect(() => {
+    if (busy || lastVersion.current === version) return;
+    lastVersion.current = version;
+    void run('loading', refresh);
+  }, [busy, version, run, refresh]);
 
   useEffect(() => {
     const active = downloadRequests.current;
@@ -178,7 +202,8 @@ export default function Attachments({ userId, recordId, recovery = false, imageO
       for (const job of jobs) {
         const update = phase => setQueue(previous => previous.map(item => item.id === job.id ? { ...item, phase } : item));
         try {
-          const file = await api.upload({ id: job.id, recordId, blob: job.file, onPhase: update }, signal);
+          const file = await api.upload({ id: job.id, recordId, blob: job.file,
+            attachmentRole: isImage(job.file.type) && role !== 'context' ? role : undefined, onPhase: update }, signal);
           if (file.state !== 'ready') throw new Error('File is no longer pending');
           setFiles(previous => [...(previous ?? []).filter(item => item.id !== file.id), file]);
           setQueue(previous => previous.filter(item => item.id !== file.id));
@@ -196,11 +221,15 @@ export default function Attachments({ userId, recordId, recovery = false, imageO
   }
 
   function select(selected, pending) {
-    if (request.current) return;
+    if (request.current) {
+      setNotice({ error: true, message: 'Wait for this attachment operation to finish, then try again.' });
+      return;
+    }
     const jobs = [];
     let error;
     for (const file of selected) {
-      const validation = validateAttachment(file);
+      const validation = role && role !== 'question' && !isImage(file.type)
+        ? 'Choose a PNG, JPEG or WebP image.' : validateAttachment(file);
       if (validation) { error = validation; continue; }
       const matches = item => matchesAttachment(file, item);
       if (pending && !matches(pending)) { error = 'Choose the original file to resume this upload.'; continue; }
@@ -208,7 +237,7 @@ export default function Attachments({ userId, recordId, recovery = false, imageO
         error = 'Use Retry upload for the file already in the queue.';
         continue;
       }
-      const existing = pending ?? files?.find(item => needsUpload(item) && matches(item));
+      const existing = pending ?? files?.find(item => belongsHere(item) && needsUpload(item) && matches(item));
       jobs.push({ id: existing?.id ?? crypto.randomUUID(), file, phase: 'Selected' });
     }
     if (jobs.length) {
@@ -221,7 +250,7 @@ export default function Attachments({ userId, recordId, recovery = false, imageO
   function remove(file) {
     if (request.current || previewId.current === file.id || downloadRequests.current.has(file.id)) return;
     if (file.state !== 'deleting' && !window.confirm(needsUpload(file)
-      ? `Cancel the upload for “${file.original_filename}”?` : `Delete “${file.original_filename}”?`)) return;
+      ? t("Cancel the upload for “{}”?", file.original_filename) : t("Delete “{}”?", file.original_filename))) return;
     void run(file.id, async signal => {
       try {
         const removed = file.state === 'awaiting_reservation' ? await api.cancelImageIntent(file.id, signal)
@@ -248,33 +277,48 @@ export default function Attachments({ userId, recordId, recovery = false, imageO
     });
   }
 
-  const readyImages = useMemo(() => files?.filter(file => file.state === 'ready' && isImage(file.media_type)) ?? [], [files]);
+  function belongsHere(file) {
+    return !role || file.attachment_role === role || (role === 'question' && file.attachment_role == null);
+  }
+
+  const sectionFiles = files?.filter(belongsHere) ?? [];
+  const readyImages = sectionFiles.filter(file => file.state === 'ready' && isImage(file.media_type));
+  const readyImageCount = files?.filter(file => file.state === 'ready' && isImage(file.media_type)).length;
   const { list, drag, handleProps } = useImageReorder(readyImages, (id, destination) =>
     updateImage(signal => api.moveImage(id, destination, signal), 'Image order updated.'));
-  const attached = files?.filter(file => !needsUpload(file)) ?? [];
-  const pending = files?.filter(file => needsUpload(file) && !queue.some(job => job.id === file.id)) ?? [];
-  const titleId = `attachments-${recordId}`;
+  const attached = sectionFiles.filter(file => !needsUpload(file));
+  const pending = sectionFiles.filter(file => needsUpload(file) && !queue.some(job => job.id === file.id));
+  const titleId = `attachments-${recordId}-${role ?? 'all'}`;
+  const auxiliary = role === 'context';
+  const imageOnlySection = role && role !== 'question';
+  if (auxiliary && !sectionFiles.length) return null;
   return <section aria-labelledby={titleId}
+    onPaste={event => {
+      if (!role || auxiliary) return;
+      const pasted = [...event.clipboardData.files].filter(file => file.type.startsWith('image/'));
+      if (!pasted.length) return;
+      event.preventDefault();
+      select(pasted.map(file => new File([file], `Screenshot-${crypto.randomUUID().slice(0, 8)}.${file.type.split('/')[1]}`, { type: file.type })));
+    }}
     className="min-w-0 rounded-lg border border-gray-200 bg-white p-3 dark:border-gray-700 dark:bg-gray-800">
+    {children}
     <header className="mb-2 flex flex-wrap items-center justify-between gap-2">
-      <h2 id={titleId} className="font-semibold">Attachments {files && <span className={muted}>({attached.length})</span>}</h2>
-      {!recovery && <button type="button" className={button} disabled={!!busy || !files || listError}
-        onClick={() => picker.current.click()}>Add attachment</button>}
-      <input ref={picker} type="file" multiple accept={formats} aria-label="Choose attachments" hidden
+      <h2 id={titleId} className="font-semibold">{auxiliary ? t("Other evidence") : t("Attachments")} {files && <span className={muted}>({attached.length})</span>}</h2>
+      {!recovery && !auxiliary && <button type="button" className={button} disabled={!!busy || !files || listError}
+        onClick={() => picker.current.click()}>{t("Add attachment")}</button>}
+      <input ref={picker} type="file" multiple accept={imageOnlySection ? imageFormats : formats} aria-label={t("Choose attachments")} hidden
         onChange={event => { select([...event.target.files]); event.target.value = ''; }} />
     </header>
-    {!recovery && <p className={muted}>PNG, JPEG and WebP up to 10 MiB. PDF up to 30 MiB.</p>}
-    {readyImages.length > 1 && <p id={`${titleId}-reorder`} className={`${muted} mt-2`}>
-      Drag the handles to reorder images.
-      <span className="sr-only"> With a handle focused, press Space to pick up, arrow keys to move, and Space to drop. Escape cancels.</span>
+    {!recovery && !auxiliary && <p className={muted}>{t("PNG, JPEG and WebP up to 10 MiB.")}{!imageOnlySection && t(" PDF up to 30 MiB.")}</p>}
+    {readyImages.length > 1 && <p id={`${titleId}-reorder`} className={`${muted} mt-2`}>{t("Drag the handles to reorder images.")}<span className="sr-only"> {t("With a handle focused, press Space to pick up, arrow keys to move, and Space to drop. Escape cancels.")}</span>
     </p>}
-    {drag?.index != null && <p className="sr-only" role="status">Position {drag.index + 1} of {readyImages.length}.</p>}
-    {imageOnly && readyImages.length === 1 && <p className={`${muted} mt-2`}>Keep at least one ready image on this record.</p>}
-    {!files && !listError && <p className="mt-2" role="status">Loading attachments…</p>}
-    {listError && <div className="mt-2 space-y-2"><p role="alert">Could not load attachments.</p>
-      <button type="button" className={button} disabled={!!busy} onClick={() => run('loading', refresh)}>Retry list</button>
+    {drag?.index != null && <p className="sr-only" role="status">{t("Position")} {drag.index + 1} {t("of")} {readyImages.length}.</p>}
+    {imageOnly && readyImageCount === 1 && readyImages.length === 1 && <p className={`${muted} mt-2`}>{t("Keep at least one ready image on this record.")}</p>}
+    {!files && !listError && <p className="mt-2" role="status">{t("Loading attachments…")}</p>}
+    {listError && <div className="mt-2 space-y-2"><p role="alert">{t("Could not load attachments.")}</p>
+      <button type="button" className={button} disabled={!!busy} onClick={() => run('loading', refresh)}>{t("Retry list")}</button>
     </div>}
-    {files && !attached.length && !pending.length && !queue.length && <p className="mt-3">No attachments yet.</p>}
+    {files && !attached.length && !pending.length && !queue.length && <p className="mt-3">{t("No attachments yet.")}</p>}
     {!!files && <ul ref={list} className="mt-2 divide-y divide-gray-200 dark:divide-gray-700">
       {[...attached, ...pending].map(file => {
         const readyImage = file.state === 'ready' && isImage(file.media_type);
@@ -286,30 +330,35 @@ export default function Attachments({ userId, recordId, recovery = false, imageO
               className={`pointer-events-none absolute inset-x-0 z-10 h-0.5 rounded bg-blue-500 ${destination.after ? 'bottom-0' : 'top-0'}`} />}
             <div className="flex min-w-0 items-center gap-2">
               {sortable && <button type="button" disabled={!!busy} {...handleProps(file.id)}
-                title="Drag to reorder" aria-label={`Reorder ${file.original_filename}`} aria-describedby={`${titleId}-reorder`}
+                title={t("Drag to reorder")} aria-label={t("Reorder {}", file.original_filename)} aria-describedby={`${titleId}-reorder`}
                 className="size-8 shrink-0 touch-none cursor-grab select-none rounded border border-gray-300 text-base leading-none active:cursor-grabbing disabled:opacity-50 dark:border-gray-600">
                 <span aria-hidden="true">⠿</span>
               </button>}
               <p className="min-w-0 wrap-anywhere font-medium">{file.original_filename}</p>
             </div>
+            {readyImage && imageOnlySection && <AttachmentThumbnail api={api} file={file} />}
             <p className={muted}>
               {attachmentTypes[file.media_type]?.[0]} · {size(file.expected_bytes)} · {date.format(new Date(file.created_at))}
             </p>
             <div className="flex flex-wrap items-center gap-2">
-              <span className={muted}>{busy === file.id || file.state === 'deleting' ? 'Deleting'
-                : needsUpload(file) ? 'Upload pending' : 'Ready'}</span>
+              <span className={muted}>{busy === file.id || file.state === 'deleting' ? t("Deleting")
+                : needsUpload(file) ? t("Upload pending") : t("Ready")}</span>
               {file.state === 'ready' && <>
                 <button type="button" className={button} disabled={!!busy || preview?.id === file.id || downloads[file.id]?.loading}
-                  aria-label={`Preview ${file.original_filename}`} onClick={() => openPreview(file)}>Preview</button>
+                  aria-label={t("Preview {}", file.original_filename)} onClick={() => openPreview(file)}>{t("Preview")}</button>
                 <button type="button" className={button} disabled={busy === file.id || preview?.id === file.id || downloads[file.id]?.loading}
-                  aria-label={`Download ${file.original_filename}`} aria-busy={!!downloads[file.id]?.loading}
-                  onClick={() => download(file)}>{downloads[file.id]?.loading ? 'Downloading…' : 'Download'}</button>
-                {readyImage && <select className={button} aria-label={`Role for ${file.original_filename}`} value={file.attachment_role}
+                  aria-label={t("Download {}", file.original_filename)} aria-busy={!!downloads[file.id]?.loading}
+                  onClick={() => download(file)}>{downloads[file.id]?.loading ? t("Downloading…") : t("Download")}</button>
+                {readyImage && <select className={button} aria-label={t("Role for {}", file.original_filename)} value={file.attachment_role}
                   disabled={!!busy} onChange={event => {
                     const role = event.target.value;
-                    updateImage(signal => api.setImageRole(file.id, role, signal));
+                    updateImage(async signal => {
+                      await api.setImageRole(file.id, role, signal);
+                      onChanged?.([file.id]);
+                    });
                   }}>
-                  <option value="question">Question</option><option value="attempt">Attempt</option><option value="context">Context</option>
+                  <option value="question">{t("Original Question")}</option><option value="attempt">{t("Original Work")}</option>
+                  <option value="solution">{t("Correct Solution")}</option><option value="context">{t("Other evidence")}</option>
                 </select>}
               </>}
               {needsUpload(file) && <>
@@ -318,33 +367,32 @@ export default function Attachments({ userId, recordId, recovery = false, imageO
                   setNotice({ message: result.state === 'ready' ? 'Attachment recovered.' : 'Choose the original file to finish uploading.' });
                   await refresh(signal);
                   if (result.state === 'ready' && !signal.aborted) onChanged?.([file.id]);
-                })}>Check upload</button>}
-                <label className={`${button} focus-within:outline`}>Choose original file
-                  <input className="sr-only" type="file" accept={recovery ? imageFormats : formats} disabled={!!busy}
-                    aria-label={`Resume ${file.original_filename}`}
+                })}>{t("Check upload")}</button>}
+                <label className={`${button} focus-within:outline`}>{t("Choose original file")}<input className="sr-only" type="file" accept={recovery ? imageFormats : formats} disabled={!!busy}
+                    aria-label={t("Resume {}", file.original_filename)}
                     onChange={event => { select([...event.target.files], file); event.target.value = ''; }} />
                 </label>
               </>}
               <button type="button" className={button} disabled={!!busy || preview?.id === file.id || downloads[file.id]?.loading
-                || (imageOnly && readyImage && readyImages.length === 1)}
+                || (imageOnly && readyImage && readyImageCount === 1)}
                 aria-label={`${file.state === 'deleting' ? 'Retry deletion of' : needsUpload(file) ? 'Cancel upload for' : 'Delete'} ${file.original_filename}`}
-                onClick={() => remove(file)}>{file.state === 'deleting' ? 'Retry deletion' : needsUpload(file) ? 'Cancel upload' : 'Delete'}</button>
+                onClick={() => remove(file)}>{file.state === 'deleting' ? t("Retry deletion") : needsUpload(file) ? t("Cancel upload") : t("Delete")}</button>
             </div>
             {file.state === 'ready' && downloads[file.id]?.error && <p role="alert" className="text-sm text-red-700 dark:text-red-300">
-              {downloads[file.id].error}
+              {t(downloads[file.id].error)}
             </p>}
         </li>;
       })}
     </ul>}
-    {!!queue.length && <ul aria-label="Upload queue" className="mt-2 space-y-2">
+    {!!queue.length && <ul aria-label={t("Upload queue")} className="mt-2 space-y-2">
       {queue.map(job => <li key={job.id} className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span className="min-w-0 wrap-anywhere">{job.file.name}</span>
-        <span role="status" className={muted}>{job.phase}</span>
-        {!busy && <button type="button" className={button} onClick={() => upload([job])}>Retry upload</button>}
-        {!busy && <button type="button" className={button} onClick={() => setQueue(previous => previous.filter(item => item.id !== job.id))}>Dismiss</button>}
+        <span role="status" className={muted}>{t(job.phase)}</span>
+        {!busy && <button type="button" className={button} onClick={() => upload([job])}>{t("Retry upload")}</button>}
+        {!busy && <button type="button" className={button} onClick={() => setQueue(previous => previous.filter(item => item.id !== job.id))}>{t("Dismiss")}</button>}
       </li>)}
     </ul>}
-    {notice && <p role={notice.error ? 'alert' : 'status'} className="mt-2">{notice.message}</p>}
+    {notice && <p role={notice.error ? 'alert' : 'status'} className="mt-2">{t(notice.message)}</p>}
     {preview && <Preview key={preview.id} api={api} file={preview} close={closePreview} />}
   </section>;
 }

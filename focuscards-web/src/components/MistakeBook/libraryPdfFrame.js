@@ -11,14 +11,25 @@
     let pdf;
     let pageRequest = 0;
     let render;
+    let number;
+    let status;
+    let messages = { rendering: 'Rendering page…', failed: 'Could not render this page.', pageLabel: 'PDF page {page}' };
+    const output = document.querySelector('main');
 
-    async function paint(number) {
+    function describeOutput() {
+      const canvas = output.querySelector('canvas');
+      if (canvas) canvas.setAttribute('aria-label', messages.pageLabel.replace('{page}', number));
+      else if (status) output.textContent = messages[status];
+    }
+
+    async function paint(pageNumber) {
       const request = ++pageRequest;
       render?.cancel();
-      const output = document.querySelector('main');
-      output.textContent = 'Rendering page…';
+      number = pageNumber;
+      status = 'rendering';
+      output.textContent = messages.rendering;
       try {
-        const page = await pdf.getPage(number);
+        const page = await pdf.getPage(pageNumber);
         if (request !== pageRequest) return;
         const base = page.getViewport({ scale: 1 });
         if (base.width <= 0 || base.height <= 0) throw new Error('Invalid page dimensions');
@@ -27,16 +38,27 @@
         canvas.width = Math.max(1, Math.ceil(viewport.width));
         canvas.height = Math.max(1, Math.ceil(viewport.height));
         canvas.setAttribute('role', 'img');
-        canvas.setAttribute('aria-label', `PDF page ${number}`);
         render = page.render({ canvas, viewport, annotationMode: 0 });
         await render.promise;
-        if (request === pageRequest) output.replaceChildren(canvas);
+        if (request === pageRequest) {
+          status = null;
+          output.replaceChildren(canvas);
+          describeOutput();
+        }
       } catch {
-        if (request === pageRequest) output.textContent = 'Could not render this page.';
+        if (request === pageRequest) {
+          status = 'failed';
+          output.textContent = messages.failed;
+        }
       }
     }
 
     port.onmessage = ({ data }) => {
+      if (data.type === 'locale') {
+        messages = data;
+        document.documentElement.lang = data.language;
+        describeOutput();
+      }
       if (data.type === 'asset') {
         const request = assets.get(data.id);
         if (!request) return;

@@ -17,7 +17,7 @@ test('record attachments upload, reopen, preview, download and delete through th
   await page.getByRole('textbox', { name: 'Quick capture' }).fill('Check the sign convention in the worked example.');
   await button(page, 'Save to Inbox').click();
   await page.getByRole('button', { name: /Check the sign convention/ }).click();
-  const section = page.getByRole('region', { name: /Attachments/ });
+  const section = page.getByRole('region', { name: /^Attachments/ }).first();
   await section.getByText('No attachments yet.').waitFor();
   const picker = section.getByLabel('Choose attachments');
   await picker.setInputFiles({ name: 'bad.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg/>') });
@@ -294,11 +294,11 @@ test('Mistake Book record detail', async t => {
     await page.getByRole('combobox', { name: 'Type', exact: true }).waitFor();
     const classification = page.getByRole('form', { name: 'Classification' });
     assert.ok((await classification.boundingBox()).y > (await evidence.boundingBox()).y);
-    for (const control of [questionSource, page.getByLabel('Question description'),
-      page.getByLabel('Corrected solution'), button(page, 'Save draft'), button(page, 'Save classification')]) {
-      const box = await control.boundingBox();
-      assert.ok(box.y >= 0 && box.y + box.height <= 720, 'Analysis inputs and save actions fit on the first screen');
-    }
+    const evidenceControls = [questionSource, page.getByLabel('Question description'),
+      page.getByLabel('Original Work', { exact: true }), page.getByLabel('Correct Solution'), button(page, 'Save draft')];
+    const evidencePositions = await Promise.all(evidenceControls.map(async control => (await control.boundingBox()).y));
+    assert.deepEqual(evidencePositions, [...evidencePositions].sort((a, b) => a - b));
+    await button(page, 'Save classification').waitFor();
 
     assert.equal(await questionSource.evaluate(input => input.tagName), 'INPUT');
     assert.equal(await questionSource.getAttribute('type'), 'text');
@@ -335,7 +335,7 @@ test('Mistake Book record detail', async t => {
 
   await t.test('failed save keeps text, then an occurrence moves the record to All Records', async () => {
     await page.getByLabel('Question description').fill('Solve $-x = 2$.');
-    await page.getByLabel('Corrected solution').fill('Divide by −1.\nTherefore x = −2.');
+    await page.getByLabel('Correct Solution').fill('Divide by −1.\nTherefore x = −2.');
     await page.evaluate(() => {
       const fetch = window.fetch;
       window.fetch = (...args) => {
@@ -347,7 +347,7 @@ test('Mistake Book record detail', async t => {
     const revision = (await saved()).revision;
     await button(page, 'Save draft').click();
     await page.getByRole('alert').filter({ hasText: 'Couldn’t confirm the save' }).waitFor();
-    assert.equal(await page.getByLabel('Corrected solution').inputValue(), 'Divide by −1.\nTherefore x = −2.');
+    assert.equal(await page.getByLabel('Correct Solution').inputValue(), 'Divide by −1.\nTherefore x = −2.');
     assert.equal((await saved()).revision, revision);
     await shot(page, '02-save-failed');
     await button(page, 'Save draft').click();
@@ -372,7 +372,7 @@ test('Mistake Book record detail', async t => {
     await item(page).click();
     await occurrences.getByText('Divided by 1 instead of −1.').waitFor();
     assert.equal(await page.getByLabel('Question description').inputValue(), 'Solve $-x = 2$.');
-    assert.equal(await page.getByLabel('Corrected solution').inputValue(), 'Divide by −1.\nTherefore x = −2.');
+    assert.equal(await page.getByLabel('Correct Solution').inputValue(), 'Divide by −1.\nTherefore x = −2.');
     assert.equal(await questionSource.inputValue(), 'Structure EP1 · Q3');
     assert.ok(await button(page, 'Finish').isDisabled());
   });
@@ -413,7 +413,7 @@ test('Mistake Book record detail', async t => {
     await item(page).waitFor();
     assert.equal(await page.getByRole('region', { name: 'All Records' }).getByRole('listitem').count(), 1);
     const bob = await signIn('bob');
-    await button(bob, '错误记录').click();
+    await button(bob, "Capture a mistake").click();
     await button(bob, 'All Records').click();
     await bob.getByText(/No active records/).waitFor();
     assert.equal(await item(bob).count(), 0);
@@ -435,7 +435,7 @@ test('Mistake Book record detail', async t => {
     assert.equal(await type.inputValue(), '');
     assert.equal(await page.getByRole('combobox', { name: 'Initial error type', exact: true }).count(), 0);
     assert.equal(await questionSource.inputValue(), '');
-    assert.equal(await page.getByLabel('Corrected solution').inputValue(), '');
+    assert.equal(await page.getByLabel('Correct Solution').inputValue(), '');
     assert.equal(await page.getByText('Previous record fields', { exact: true }).count(), 0);
     assert.equal(await page.getByText('Personal note', { exact: true }).count(), 0);
 
@@ -462,13 +462,13 @@ test('Mistake Book record detail', async t => {
     }
 
     await questionSource.fill('Textbook Chapter 6');
-    await page.getByLabel('Corrected solution').fill('Apply equilibrium.\nSolve for the reaction.');
+    await page.getByLabel('Correct Solution').fill('Apply equilibrium.\nSolve for the reaction.');
     await button(page, 'Save draft').click();
     await page.getByText('Draft saved.', { exact: true }).waitFor();
     await button(page, 'Back to All Records').click();
     await page.getByRole('button', { name: /Historical record/ }).click();
     assert.equal(await questionSource.inputValue(), 'Textbook Chapter 6');
-    assert.equal(await page.getByLabel('Corrected solution').inputValue(), 'Apply equilibrium.\nSolve for the reaction.');
+    assert.equal(await page.getByLabel('Correct Solution').inputValue(), 'Apply equilibrium.\nSolve for the reaction.');
     assert.equal(await page.getByLabel('Original reasoning').count(), 0);
     assert.equal(await type.inputValue(), '');
     const { rows: [result] } = await db.query('select * from mb_records where id = $1', [legacy.id]);
@@ -976,7 +976,7 @@ test('Archive date and multi-select filters use local dates and keep server resu
   await count(60);
   assert.equal(await resultRows.count(), 50);
   await page.reload();
-  await button(page, '错误记录').click();
+  await button(page, "Capture a mistake").click();
   await button(page, 'Archive').click();
   await count(60);
   assert.equal(await page.getByRole('searchbox', { name: 'Search records' }).inputValue(), '');

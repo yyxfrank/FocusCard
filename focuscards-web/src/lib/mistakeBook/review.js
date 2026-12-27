@@ -15,6 +15,9 @@ export function createMistakeReviewApi(client, userId) {
   }
 
   return {
+    evidence(exampleId, section, signal) {
+      return rpc('mb_review_evidence', { p_example_id: exampleId, p_section: section }, signal);
+    },
     queue({ kind, course, practice, sessionId, text, after }, signal) {
       return rpc('mb_review_queue', { p_kind: kind, p_course: course, p_practice: practice,
         p_session: sessionId, p_text: text, p_after_due: after?.due_at ?? null,

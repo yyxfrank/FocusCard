@@ -17,7 +17,7 @@ test('Mistake Book in the signed-in web app', async t => {
   const second = 'I used the arithmetic mean for two equal distances travelled at different speeds.';
 
   await t.test('no deck required, loading, empty and whitespace states', async () => {
-    await button(page, '闪卡创建').click();
+    await button(page, "Create flashcards").click();
     await button(page, 'Editor').waitFor();
     await shot(page, '01-cards');
     const gate = Promise.withResolvers();
@@ -115,7 +115,7 @@ test('Mistake Book in the signed-in web app', async t => {
 
   await t.test('reload starts at Home, re-entry displays saved items newest first', async () => {
     await page.reload();
-    await button(page, '错误记录').click();
+    await button(page, "Capture a mistake").click();
     await rows(page).nth(1).waitFor();
     assert.deepEqual(await rows(page).locator('p').allInnerTexts(), [second, first.trim()]);
     assert.equal(await rows(page).getByText('inbox', { exact: true }).count(), 2);
@@ -137,7 +137,7 @@ test('Mistake Book in the signed-in web app', async t => {
     await bob.getByText('bob@example.com').waitFor();
     await db.exec(`insert into decks(name, user_id) select 'Calculus', user_id from account_usernames where username = 'bob'`);
     await bob.reload();
-    await button(bob, '闪卡创建').click();
+    await button(bob, "Create flashcards").click();
     await button(bob, 'Select Deck...').click();
     await bob.getByText('Calculus').click();
     const editors = bob.locator('.cm-content');
@@ -180,7 +180,7 @@ test('Mistake Book in the signed-in web app', async t => {
       select gen_random_uuid(), user_id, id, captured_at, 'Analysis started' from mb_records where captured_text = 'Entry 55';
       update mb_records set workflow = 'analysing' where captured_text = 'Entry 55';
     `);
-    await button(library, '错误记录').click();
+    await button(library, "Capture a mistake").click();
     await button(library, 'Load more').waitFor();
     assert.equal(await rows(library).count(), 50);
     await shot(library, '19-first-page');
@@ -192,6 +192,6 @@ test('Mistake Book in the signed-in web app', async t => {
     await shot(library, '20-last-page');
     assert.ok((await button(library, 'FocusCards').boundingBox()).y < 20);
     await button(library, 'FocusCards').click();
-    await button(library, '错误记录').waitFor();
+    await button(library, "Capture a mistake").waitFor();
   });
 });

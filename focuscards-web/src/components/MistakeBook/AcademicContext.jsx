@@ -1,3 +1,4 @@
+import { useTranslation } from "../../locale/languageContext.js";
 import { useEffect, useId, useState } from 'react';
 
 const control = 'block w-full mt-1 rounded-md border border-gray-300 bg-white p-2 text-sm dark:border-gray-600 dark:bg-gray-900';
@@ -7,27 +8,29 @@ const contextValue = choice => choice?.mode === 'existing' ? `id:${choice.id}` :
 
 function ContextSelect({ label, value, onChange, options, disabled, mode, newName, onNewNameChange,
   newNameLabel, addLabel, canAdd, addDisabled, hint, placeholder = 'Not set' }) {
+  const { t } = useTranslation();
   const id = useId();
   return <div className="min-w-0 text-sm">
-    <label htmlFor={id} className="block">{label}</label>
+    <label htmlFor={id} className="block">{t(label)}</label>
     <select id={id} className={`${control} mt-1`} value={value} disabled={disabled} onChange={event => onChange(event.target.value)}>
-      <option value="">{placeholder}</option>
+      <option value="">{t(placeholder)}</option>
       {options.map(option => <option key={option.id} value={`id:${option.id}`}>
         {option.name}{option.archived_at ? ' (archived)' : ''}
       </option>)}
-      {mode === 'new' && <option value="new">{newName.trim() ? `Create “${newName.trim()}”` : addLabel}</option>}
-      {mode !== 'new' && canAdd && <option value="add" disabled={addDisabled}>{addLabel}</option>}
-      <option value="clear">Clear</option>
+      {mode === 'new' && <option value="new">{newName.trim() ? t("Create “{}”", newName.trim()) : t(addLabel)}</option>}
+      {mode !== 'new' && canAdd && <option value="add" disabled={addDisabled}>{t(addLabel)}</option>}
+      <option value="clear">{t("Clear")}</option>
     </select>
-    {mode === 'new' && <label className="mt-2 block text-xs">{newNameLabel}
+    {mode === 'new' && <label className="mt-2 block text-xs">{t(newNameLabel)}
       <input className={`${control} mt-1`} autoFocus maxLength={100} value={newName} disabled={disabled}
         onChange={event => onNewNameChange(event.target.value)} />
     </label>}
-    {hint && <p className="mt-1 text-xs text-gray-600 dark:text-gray-400">{hint}</p>}
+    {hint && <p className="mt-1 text-xs text-gray-600 dark:text-gray-400">{t(hint)}</p>}
   </div>;
 }
 
 export default function AcademicContext({ api, record, batchCount, disabled, save, openLibrary, clearFeedback, className }) {
+  const { t } = useTranslation();
   const batch = batchCount != null;
   const [options, setOptions] = useState(null);
   const [loadError, setLoadError] = useState(false);
@@ -141,11 +144,11 @@ export default function AcademicContext({ api, record, batchCount, disabled, sav
     }
   }
 
-  return <form aria-label={batch ? 'Batch academic context' : 'Academic context'} className={className} onSubmit={submit}>
+  return <form aria-label={batch ? t("Batch academic context") : t("Academic context")} className={className} onSubmit={submit}>
     <fieldset disabled={disabled || saving} className="min-w-0 space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id={batch ? undefined : 'academic-context-title'} className="font-semibold">
-          {batch ? `Batch Academic Context · ${batchCount} selected` : 'Academic Context'}
+          {batch ? t("Batch Academic Context · {} selected", batchCount) : t("Academic Context")}
         </h2>
         {record && contextLabel && openLibrary && <button type="button"
           className="underline underline-offset-2" disabled={disabled || saving}
@@ -153,29 +156,29 @@ export default function AcademicContext({ api, record, batchCount, disabled, sav
           {contextLabel} ↗
         </button>}
       </div>
-      {loadError ? <p role="alert">Couldn’t load academic years and courses.{' '}
-        <button type="button" className="underline" onClick={() => { setLoadError(false); setRetry(value => value + 1); }}>Retry</button>
-      </p> : !options ? <p role="status">Loading academic context…</p> : <>
+      {loadError ? <p role="alert">{t("Couldn’t load academic years and courses.")}{' '}
+        <button type="button" className="underline" onClick={() => { setLoadError(false); setRetry(value => value + 1); }}>{t("Retry")}</button>
+      </p> : !options ? <p role="status">{t("Loading academic context…")}</p> : <>
         <div className="grid gap-3 sm:grid-cols-2">
-          <ContextSelect label="Academic Year" value={contextValue(year)} placeholder={batch ? 'No change' : 'Not set'}
+          <ContextSelect label={t("Academic Year")} value={contextValue(year)} placeholder={batch ? t("No change") : t("Not set")}
             onChange={chooseYear} options={years} disabled={disabled || saving} mode={year?.mode}
             newName={year?.mode === 'new' ? year.name : ''}
             onNewNameChange={name => changeYear({ mode: 'new', name })}
-            newNameLabel="New academic year name" addLabel="Add new academic year…" canAdd />
-          <ContextSelect label="Course" value={contextValue(course)}
-            placeholder={batch ? (hasYearSelection ? 'Keep courses in this year' : 'No change') : 'Not set'}
+            newNameLabel="New academic year name" addLabel={t("Add new academic year…")} canAdd />
+          <ContextSelect label={t("Course")} value={contextValue(course)}
+            placeholder={batch ? (hasYearSelection ? t("Keep courses in this year") : t("No change")) : t("Not set")}
             onChange={chooseCourse} options={courseOptions} mode={course?.mode}
             disabled={disabled || saving || (batch ? year?.mode === 'clear' : (!hasYearSelection && course?.mode !== 'existing'))}
             newName={course?.mode === 'new' ? course.name : ''}
             onNewNameChange={name => { clearFeedback?.(); setCourse({ mode: 'new', name }); }}
-            newNameLabel="New course name" addLabel="Add new course…" canAdd={hasYearSelection}
-            addDisabled={!hasYearSelection} hint={batch && year?.mode === 'clear' ? 'Clearing the year also clears the course.'
-              : !hasYearSelection ? (batch ? 'Choose an academic year to assign a course.' : 'Choose an academic year first.')
-              : batch && !courseChanged ? 'Courses in other years will be cleared.' : null} />
+            newNameLabel="New course name" addLabel={t("Add new course…")} canAdd={hasYearSelection}
+            addDisabled={!hasYearSelection} hint={batch && year?.mode === 'clear' ? t("Clearing the year also clears the course.")
+              : !hasYearSelection ? (batch ? t("Choose an academic year to assign a course.") : t("Choose an academic year first."))
+              : batch && !courseChanged ? t("Courses in other years will be cleared.") : null} />
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <button type="submit" className={primary} disabled={!canSave}>
-            {saving ? 'Saving…' : batch ? 'Save batch academic context' : 'Save academic context'}
+            {saving ? t("Saving…") : batch ? t("Save batch academic context") : t("Save academic context")}
           </button>
         </div>
       </>}

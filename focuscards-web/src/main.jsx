@@ -3,9 +3,12 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.jsx'
 import AuthGate from './components/AuthGate.jsx'
+import { LanguageProvider } from './locale/LanguageProvider.jsx'
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
-    <AuthGate>{(user, accountBar) => <App user={user} accountBar={accountBar} />}</AuthGate>
+    <LanguageProvider>
+      <AuthGate>{(user, accountBar) => <App user={user} accountBar={accountBar} />}</AuthGate>
+    </LanguageProvider>
   </StrictMode>,
 )

@@ -1,3 +1,4 @@
+import { useTranslation } from "../../locale/languageContext.js";
 import { memo, useEffect, useRef, useState } from 'react';
 import AcademicContext from './AcademicContext.jsx';
 import RecordClassification from './RecordClassification.jsx';
@@ -40,6 +41,7 @@ const RecordList = memo(function RecordList({ rows, openRecord, busy, selecting,
 });
 
 export default function MistakeRecordList({ title, view, api, filters, onSearch, rows, count, hasMore, loading, error, refresh, retry, loadMore, openRecord, openEvidence, busy, onBatchBusy }) {
+  const { t } = useTranslation();
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState(() => new Map());
   const [outcomes, setOutcomes] = useState([]);
@@ -114,35 +116,33 @@ export default function MistakeRecordList({ title, view, api, filters, onSearch,
     <section className="mt-4" aria-labelledby="mistake-list-title" aria-busy={loading}>
       <div className="flex items-center justify-between mb-3 text-sm">
         <div className="flex items-center gap-2">
-          <h2 id="mistake-list-title" className="text-lg font-semibold tracking-tight">{title}</h2>
+          <h2 id="mistake-list-title" className="text-lg font-semibold tracking-tight">{t(title)}</h2>
           {count != null && <span className="rounded-md px-2 py-0.5 text-xs font-mono bg-gray-200 dark:bg-gray-700">{count}</span>}
         </div>
         <button className="flex items-center gap-1.5 py-2 text-gray-600 dark:text-gray-300 hover:underline disabled:opacity-60"
-          onClick={refresh} disabled={loading} aria-label={`Refresh ${title}`}>
+          onClick={refresh} disabled={loading} aria-label={t("Refresh {}", title)}>
           <svg aria-hidden="true" className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M21 3v6h-6M3 21v-6h6M3.5 9a9 9 0 0 1 16-2l1.5 2M3 15l1.5 2a9 9 0 0 0 16-2" />
           </svg>
-          {loading && rows.length ? 'Updating…' : 'Refresh'}
+          {loading && rows.length ? t("Updating…") : t("Refresh")}
         </button>
       </div>
       {searchable && <RecordSearch filters={filters} onApply={search} disabled={locked} />}
       {view === 'all' && <button type="button" className="mb-3 text-sm underline disabled:opacity-50"
-        disabled={locked} onClick={openEvidence}>Search related mistakes</button>}
+        disabled={locked} onClick={openEvidence}>{t("Search related mistakes")}</button>}
       {rows.length > 0 && <div className="mb-3 flex items-center gap-3 text-sm">
         <button type="button" className="underline disabled:opacity-50" disabled={locked}
-          aria-pressed={selecting} onClick={() => { setSelecting(!selecting); setSelected(new Map()); setChanges({}); }}>
-          Select records
-        </button>
-        {selecting && <span>{selected.size} / 50 selected</span>}
+          aria-pressed={selecting} onClick={() => { setSelecting(!selecting); setSelected(new Map()); setChanges({}); }}>{t("Select records")}</button>
+        {selecting && <span>{selected.size} {t("/ 50 selected")}</span>}
       </div>}
       {selecting && selected.size > 0 && <>
         <div className="mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-gray-200 dark:border-gray-700 p-3 text-sm"
-          role="group" aria-label="Batch actions">
+          role="group" aria-label={t("Batch actions")}>
           <button type="button" className="rounded-md border border-gray-300 dark:border-gray-600 px-3 py-2 disabled:opacity-50"
             disabled={locked || loading} onClick={() => void save(view === 'archive' ? 'restore' : 'archive')}>
-            {view === 'archive' ? 'Restore selected' : 'Archive selected'}
+            {view === 'archive' ? t("Restore selected") : t("Archive selected")}
           </button>
-          <span>{view === 'archive' ? 'Return selected records to active lists.' : 'Move selected records to Archive.'}</span>
+          <span>{view === 'archive' ? t("Return selected records to active lists.") : t("Move selected records to Archive.")}</span>
         </div>
         <RecordClassification api={api} batchCount={selected.size} changes={changes} setChanges={setChanges}
           className={batchPanel}
@@ -150,29 +150,29 @@ export default function MistakeRecordList({ title, view, api, filters, onSearch,
         <AcademicContext api={api} batchCount={selected.size} className={batchPanel}
           disabled={locked || loading} save={draft => save('academic', draft)} />
       </>}
-      {batchError && <p role="alert" className="mb-3 text-sm">{batchError}</p>}
+      {batchError && <p role="alert" className="mb-3 text-sm">{t(batchError)}</p>}
       {outcomes.length > 0 && <div role="status" className="mb-3 rounded-lg border border-gray-200 dark:border-gray-700 p-3 text-sm">
-        <p className="font-semibold">Batch results</p>
+        <p className="font-semibold">{t("Batch results")}</p>
         {outcomes.map(({ id, status, text, updatedLabel, failedLabel }) => <p className="mt-1 wrap-anywhere" key={id}>{text} · {
           { updated: updatedLabel, stale: 'Stale — select the refreshed record to retry', failed: failedLabel }[status]
         }</p>)}
       </div>}
       {error && <div role="alert" className="mb-3 flex items-center justify-between gap-3 rounded-lg bg-red-50 dark:bg-red-950 p-4 text-sm text-red-800 dark:text-red-200">
-        {error}
-        <button onClick={retry} className="underline">Retry</button>
+        {t(error)}
+        <button onClick={retry} className="underline">{t("Retry")}</button>
       </div>}
       {!rows.length && !error && (
         <div role="status" className="text-center rounded-xl border border-dashed border-gray-300 dark:border-gray-700 px-4 py-10 text-sm text-gray-600 dark:text-gray-400">
-          {loading ? `Loading ${title}…` : title === 'Inbox'
-            ? 'Your Inbox is empty. Save a mistake above to see it here.'
-            : filtered ? 'No matching records.' : view === 'archive'
-              ? 'No archived records.' : 'No active records. Save a mistake above to get started.'}
+          {loading ? t("Loading {}…", title) : title === 'Inbox'
+            ? t("Your Inbox is empty. Save a mistake above to see it here.")
+            : filtered ? t("No matching records.") : view === 'archive'
+              ? t("No archived records.") : t("No active records. Save a mistake above to get started.")}
         </div>
       )}
       {rows.length > 0 && <RecordList rows={rows} openRecord={openRecord} busy={locked} selecting={selecting}
         selected={selected} toggleRecord={toggleRecord} />}
       {hasMore && !error && <button className="block mx-auto mt-4 py-2 text-sm hover:underline disabled:opacity-50"
-        onClick={loadMore} disabled={loading || locked}>Load more</button>}
+        onClick={loadMore} disabled={loading || locked}>{t("Load more")}</button>}
     </section>
   );
 }

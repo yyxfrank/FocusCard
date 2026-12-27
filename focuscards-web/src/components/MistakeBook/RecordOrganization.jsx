@@ -1,3 +1,4 @@
+import { useTranslation } from "../../locale/languageContext.js";
 import { useState } from 'react';
 import { localBoundary, splitTags } from '../../lib/mistakeBook/records.js';
 import ClassificationHelp from './ClassificationHelp.jsx';
@@ -9,6 +10,7 @@ const primary = 'rounded-md bg-blue-600 px-3 py-2 text-white disabled:opacity-50
 const box = 'mb-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 text-sm';
 
 export function RecordSearch({ filters, onApply, disabled }) {
+  const { t } = useTranslation();
   const [resetKey, setResetKey] = useState(0);
   const [error, setError] = useState('');
   const [start, setStart] = useState(filters.start ?? '');
@@ -51,35 +53,35 @@ export function RecordSearch({ filters, onApply, disabled }) {
   return <form key={resetKey} className={box} onSubmit={apply}>
     <fieldset disabled={disabled} className="min-w-0">
       <div className="flex flex-wrap items-end gap-2">
-        <label className="min-w-40 flex-1">Search records
-          <input className={input} name="text" type="search" maxLength={300} defaultValue={filters.text} placeholder="Text, type, category or tag" />
+        <label className="min-w-40 flex-1">{t("Search records")}<input className={input} name="text" type="search" maxLength={300} defaultValue={filters.text} placeholder={t("Text, type, category or tag")} />
         </label>
-        <button className={primary}>Search</button>
-        <button type="button" className="p-2 underline" onClick={reset}>Clear search</button>
+        <button className={primary}>{t("Search")}</button>
+        <button type="button" className="p-2 underline" onClick={reset}>{t("Clear search")}</button>
       </div>
       <details className="mt-3" open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
-        <summary className="cursor-pointer">Filters{filterCount > 0 ? ` · ${filterCount} active` : ''}</summary>
+        <summary className="cursor-pointer">{t("Filters")}{filterCount > 0 ? t(" · {} active", filterCount) : ''}</summary>
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <span className="font-medium">Captured date</span>
-          <ClassificationHelp label="Captured date" options={[]}
-            intro="The date when this record was originally saved to FocusCards." />
+          <span className="font-medium">{t("Captured date")}</span>
+          <ClassificationHelp label={t("Captured date")} options={[]}
+            intro={t("The date when this record was originally saved to FocusCards.")} />
           <button type="button" className="text-xs underline disabled:opacity-50"
-            disabled={!start && !end && !filters.start && !filters.end} onClick={clearDates}>Clear date range</button>
+            disabled={!start && !end && !filters.start && !filters.end} onClick={clearDates}>{t("Clear date range")}</button>
         </div>
         <div className="mt-2 grid gap-3 sm:grid-cols-2">
-          <label>Start date<input className={input} name="start" type="date" value={start}
+          <label>{t("Start date")}<input className={input} name="start" type="date" value={start}
             onChange={event => { setStart(event.target.value); setError(''); }} /></label>
-          <label>End date<input className={input} name="end" type="date" value={end}
+          <label>{t("End date")}<input className={input} name="end" type="date" value={end}
             onChange={event => { setEnd(event.target.value); setError(''); }} /></label>
         </div>
-        <p className="mt-3 text-xs text-gray-600 dark:text-gray-300">Choices within a filter match any selected value. Different filters must all match.</p>
+        <p className="mt-3 text-xs text-gray-600 dark:text-gray-300">{t("Choices within a filter match any selected value. Different filters must all match.")}</p>
         <div className="mt-2 grid gap-3 sm:grid-cols-2">
-          {groups.map(([key, label, options]) => <FilterPicker key={key} label={label} options={options}
+          {groups.map(([key, label, options]) => <FilterPicker key={key} label={t(label)}
+            options={["kind", "category"].includes(key) ? options.map(option => ({ ...option, name: t(option.name) })) : options}
             values={filters[key] ?? []} onChange={values => onApply({ ...filters, [key]: values })} />)}
-          <label>Tags (one per line)<textarea name="tags" rows={2} className={input} defaultValue={filters.tags?.join('\n')} /></label>
+          <label>{t("Tags (one per line)")}<textarea name="tags" rows={2} className={input} defaultValue={filters.tags?.join('\n')} /></label>
         </div>
       </details>
-      {error && <p role="alert" className="mt-2">{error}</p>}
+      {error && <p role="alert" className="mt-2">{t(error)}</p>}
     </fieldset>
   </form>;
 }

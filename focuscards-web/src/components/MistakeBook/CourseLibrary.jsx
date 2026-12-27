@@ -1,3 +1,4 @@
+import { useTranslation } from "../../locale/languageContext.js";
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useCourseLibrary } from '../../hooks/useCourseLibrary.js';
 import { activeCourse, activeType, courseName, documentPath, sourceKinds, typeName, validatePdf } from '../../lib/mistakeBook/library.js';
@@ -13,12 +14,13 @@ const folderNames = { year: 'Academic year', course: 'Course', type: 'Resource t
 const dialogClass = 'm-auto max-h-[92dvh] w-[calc(100%-2rem)] max-w-lg rounded-xl bg-white p-4 text-gray-900 shadow-xl backdrop:bg-black/60 dark:bg-gray-900 dark:text-gray-100';
 
 export function LibrarySelect({ label, value, onChange, entries, empty, disabled, required }) {
+  const { t } = useTranslation();
   const id = useId();
   return <div className="min-w-0 text-sm">
-    <label htmlFor={id} className="block">{label}</label>
+    <label htmlFor={id} className="block">{t(label)}</label>
     <select id={id} className={`${libraryControl} mt-1`} value={value} onChange={event => onChange(event.target.value)}
       disabled={disabled} required={required}>
-      {empty != null && <option value="">{empty}</option>}
+      {empty != null && <option value="">{t(empty)}</option>}
       {entries.map(item => <option key={item.id} value={item.id}>{item.label ?? item.name}</option>)}
     </select>
   </div>;
@@ -52,6 +54,7 @@ function recordLabel(record) {
 }
 
 function ActionsMenu({ label, items, disabled }) {
+  const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const holder = useRef(null);
   useEffect(() => {
@@ -69,7 +72,7 @@ function ActionsMenu({ label, items, disabled }) {
   }, [open]);
   return <div ref={holder} className="relative shrink-0">
     <button type="button" className="rounded p-1 hover:bg-gray-100 disabled:opacity-50 dark:hover:bg-gray-700"
-      aria-label={label} aria-haspopup="menu" aria-expanded={open} disabled={disabled}
+      aria-label={t(label)} aria-haspopup="menu" aria-expanded={open} disabled={disabled}
       onClick={event => { event.stopPropagation(); setOpen(value => !value); }}>
       <DotsIcon />
     </button>
@@ -84,6 +87,7 @@ function ActionsMenu({ label, items, disabled }) {
 }
 
 function FolderForm({ editor, catalog, busy, save, close }) {
+  const { t } = useTranslation();
   const { kind, row } = editor;
   const [name, setName] = useState(row?.name ?? '');
   const [parent, setParent] = useState(row?.year_id ?? row?.course_id ?? editor.parent ?? '');
@@ -92,23 +96,23 @@ function FolderForm({ editor, catalog, busy, save, close }) {
 
   return <form className={panel} onSubmit={event => { event.preventDefault(); void save(kind, { id, name, parent, archived, revision: row?.revision }); }}>
     <fieldset className="space-y-3" disabled={busy}>
-      <legend className="font-medium">{row ? 'Manage' : 'New'} {folderNames[kind].toLowerCase()}</legend>
-      <label className="block text-sm">Name
-        <input className={libraryControl} autoFocus required maxLength={100} value={name} onChange={event => setName(event.target.value)} />
+      <legend className="font-medium">{row ? t("Manage") : t("New")} {t(folderNames[kind]).toLocaleLowerCase()}</legend>
+      <label className="block text-sm">{t("Name")}<input className={libraryControl} autoFocus required maxLength={100} value={name} onChange={event => setName(event.target.value)} />
       </label>
-      {kind !== 'year' && <LibrarySelect label={kind === 'course' ? 'Parent academic year' : 'Parent course'} value={parent}
-        onChange={setParent} entries={parents(catalog, kind, row?.year_id ?? row?.course_id)} empty="Select a destination" required />}
+      {kind !== 'year' && <LibrarySelect label={kind === 'course' ? t("Parent academic year") : t("Parent course")} value={parent}
+        onChange={setParent} entries={parents(catalog, kind, row?.year_id ?? row?.course_id)} empty={t("Select a destination")} required />}
       {row && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={archived}
-        onChange={event => setArchived(event.target.checked)} />Archived</label>}
+        onChange={event => setArchived(event.target.checked)} />{t("Archived")}</label>}
       <div className="flex flex-wrap gap-2">
-        <button type="submit" className={primary} disabled={!name.trim()}>Save folder</button>
-        <button type="button" className={libraryButton} onClick={close}>Cancel</button>
+        <button type="submit" className={primary} disabled={!name.trim()}>{t("Save folder")}</button>
+        <button type="button" className={libraryButton} onClick={close}>{t("Cancel")}</button>
       </div>
     </fieldset>
   </form>;
 }
 
 function DocumentForm({ catalog, initialFolder, document, busy, save, close }) {
+  const { t } = useTranslation();
   const [file, setFile] = useState(null);
   const [title, setTitle] = useState(document?.title ?? '');
   const [folder, setFolder] = useState(document?.resource_type_id ?? initialFolder);
@@ -131,34 +135,34 @@ function DocumentForm({ catalog, initialFolder, document, busy, save, close }) {
 
   return <form className={panel} onSubmit={submit}>
     <fieldset disabled={busy} className="space-y-3">
-      <legend className="font-medium">{document ? 'Manage document' : 'Add PDF'}</legend>
-      {!document && <p className="flex items-center gap-2 text-sm"><FolderIcon /> {initialType ? typeName(catalog, initialType) : 'Select a folder first'}</p>}
-      {!document && <label className="block text-sm">PDF file
-        <input type="file" accept="application/pdf,.pdf" required className={libraryControl} onChange={event => {
+      <legend className="font-medium">{document ? t("Manage document") : t("Add PDF")}</legend>
+      {!document && <p className="flex items-center gap-2 text-sm"><FolderIcon /> {initialType ? typeName(catalog, initialType) : t("Select a folder first")}</p>}
+      {!document && <label className="block text-sm">{t("PDF file")}<input type="file" accept="application/pdf,.pdf" required className={libraryControl} onChange={event => {
           const next = event.target.files[0];
           setFile(next);
           if (next) setTitle(previous => previous || next.name.replace(/\.pdf$/i, '').slice(0, 180));
         }} />
       </label>}
-      <label className="block text-sm">Document title<input className={libraryControl} required maxLength={180} value={title}
+      <label className="block text-sm">{t("Document title")}<input className={libraryControl} required maxLength={180} value={title}
         onChange={event => setTitle(event.target.value)} /></label>
-      {document && <LibrarySelect label="Document resource type" value={folder} onChange={setFolder} required
-        entries={labeledTypes(catalog, document.resource_type_id)} empty="Select a resource type" />}
-      <LibrarySelect label="Source kind" value={sourceKind} onChange={setSourceKind}
+      {document && <LibrarySelect label={t("Document resource type")} value={folder} onChange={setFolder} required
+        entries={labeledTypes(catalog, document.resource_type_id)} empty={t("Select a resource type")} />}
+      <LibrarySelect label={t("Source kind")} value={sourceKind} onChange={setSourceKind}
         entries={Object.entries(sourceKinds).map(([id, label]) => ({ id, label }))} />
       {document && <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={archived}
-        onChange={event => setArchived(event.target.checked)} />Archived</label>}
+        onChange={event => setArchived(event.target.checked)} />{t("Archived")}</label>}
       <div className="flex flex-wrap gap-2">
         <button type="submit" className={primary} disabled={!title.trim() || !folder || (!document && (!file || !initialFolder))}>
-          {document ? 'Save document' : 'Upload PDF'}
+          {document ? t("Save document") : t("Upload PDF")}
         </button>
-        <button type="button" className={libraryButton} onClick={close}>Cancel</button>
+        <button type="button" className={libraryButton} onClick={close}>{t("Cancel")}</button>
       </div>
     </fieldset>
   </form>;
 }
 
 function MistakePicker({ api, documentId, busy, confirm, close }) {
+  const { t } = useTranslation();
   const dialog = useRef(null);
   const [text, setText] = useState('');
   const [rows, setRows] = useState(null);
@@ -196,16 +200,15 @@ function MistakePicker({ api, documentId, busy, confirm, close }) {
   return <dialog ref={dialog} aria-labelledby="link-mistakes-title" onCancel={event => { event.preventDefault(); close(); }}
     className={dialogClass}>
     <header className="mb-3 flex items-center gap-3">
-      <h3 id="link-mistakes-title" className="mr-auto font-semibold">Link existing mistake</h3>
-      <button type="button" className="underline" onClick={close}>Close</button>
+      <h3 id="link-mistakes-title" className="mr-auto font-semibold">{t("Link existing mistake")}</h3>
+      <button type="button" className="underline" onClick={close}>{t("Close")}</button>
     </header>
-    <label className="block text-sm">Search mistakes
-      <input type="search" autoFocus className={`${libraryControl} mt-1`} value={text} onChange={event => setText(event.target.value)} />
+    <label className="block text-sm">{t("Search mistakes")}<input type="search" autoFocus className={`${libraryControl} mt-1`} value={text} onChange={event => setText(event.target.value)} />
     </label>
     <div className="mt-3 text-sm">
-      {failure ? <p role="alert">{failure}</p>
-        : !rows ? <p role="status">Searching mistakes…</p>
-          : !rows.length ? <p>No matching mistakes.</p>
+      {failure ? <p role="alert">{t(failure)}</p>
+        : !rows ? <p role="status">{t("Searching mistakes…")}</p>
+          : !rows.length ? <p>{t("No matching mistakes.")}</p>
             : <ul className="max-h-72 divide-y divide-gray-200 overflow-y-auto dark:divide-gray-700">
               {rows.map(row => <li key={row.id}>
                 <label className={`flex items-start gap-2 py-2 ${row.linked ? 'opacity-60' : ''}`}>
@@ -223,15 +226,15 @@ function MistakePicker({ api, documentId, busy, confirm, close }) {
             </ul>}
     </div>
     <footer className="mt-3 flex flex-wrap items-center gap-2">
-      <button type="button" className={primary} disabled={busy || !selected.size} onClick={() => confirm([...selected.keys()])}>
-        Link selected{selected.size ? ` (${selected.size})` : ''}
+      <button type="button" className={primary} disabled={busy || !selected.size} onClick={() => confirm([...selected.keys()])}>{t("Link selected")}{selected.size ? ` (${selected.size})` : ''}
       </button>
-      <button type="button" className={libraryButton} onClick={close}>Cancel</button>
+      <button type="button" className={libraryButton} onClick={close}>{t("Cancel")}</button>
     </footer>
   </dialog>;
 }
 
 function LinkedMistakes({ api, doc, blocked, canLink, run, openRecord }) {
+  const { t } = useTranslation();
   const [rows, setRows] = useState(null);
   const [failure, setFailure] = useState(null);
   const [picker, setPicker] = useState(false);
@@ -271,36 +274,34 @@ function LinkedMistakes({ api, doc, blocked, canLink, run, openRecord }) {
   }
 
   async function unlink(group) {
-    if (!window.confirm('Unlink this mistake from the document?')) return;
+    if (!window.confirm(t("Unlink this mistake from the document?"))) return;
     const done = await run(async signal => {
       for (const link of group.links) await api.unlink(group.record.record_id, link, signal);
     }, 'Could not unlink this mistake.');
     if (done) setVersion(value => value + 1);
   }
 
-  return <section className={`${panel} text-sm`} aria-label="Linked mistakes">
+  return <section className={`${panel} text-sm`} aria-label={t("Linked mistakes")}>
     <header className="flex flex-wrap items-center justify-between gap-2">
-      <h4 className="font-medium">Linked Mistakes{rows && ` (${groups.length})`}</h4>
-      <button type="button" className={libraryButton} disabled={blocked || !canLink} onClick={() => setPicker(true)}>
-        + Link existing mistake
-      </button>
+      <h4 className="font-medium">{t("Linked Mistakes")}{rows && ` (${groups.length})`}</h4>
+      <button type="button" className={libraryButton} disabled={blocked || !canLink} onClick={() => setPicker(true)}>{t("+ Link existing mistake")}</button>
     </header>
-    {!canLink && <p className="text-xs text-gray-600 dark:text-gray-400">Only an active ready document can be linked to mistakes.</p>}
-    {failure ? <p role="alert">{failure}</p>
-      : !rows ? <p role="status">Loading linked mistakes…</p>
-        : !groups.length ? <p>No linked mistakes.</p>
+    {!canLink && <p className="text-xs text-gray-600 dark:text-gray-400">{t("Only an active ready document can be linked to mistakes.")}</p>}
+    {failure ? <p role="alert">{t(failure)}</p>
+      : !rows ? <p role="status">{t("Loading linked mistakes…")}</p>
+        : !groups.length ? <p>{t("No linked mistakes.")}</p>
           : <ul className="divide-y divide-gray-200 dark:divide-gray-700">
             {groups.map(({ record, links }) => <li key={record.record_id} className="flex flex-wrap items-start justify-between gap-2 py-2">
               <div className="min-w-0">
                 <p className="wrap-anywhere font-medium">{recordLabel(record)}</p>
                 <p className="text-xs text-gray-600 dark:text-gray-400">
-                  {record.archived_at ? 'archived' : record.workflow} · {new Date(record.captured_at).toLocaleDateString()}
-                  {links.some(item => item.page || item.question) && ` · ${links.filter(item => item.page || item.question).length} citation${links.filter(item => item.page || item.question).length === 1 ? '' : 's'}`}
+                  {record.archived_at ? t('Archived') : t(record.workflow)} · {new Date(record.captured_at).toLocaleDateString()}
+                  {links.some(item => item.page || item.question) && t(" · {} citation{}", links.filter(item => item.page || item.question).length, links.filter(item => item.page || item.question).length === 1 ? '' : 's')}
                 </p>
               </div>
               <div className="flex shrink-0 gap-3">
-                {openRecord && <button type="button" className="underline" onClick={() => openRecord(record.record_id)}>Open mistake</button>}
-                <button type="button" className="underline disabled:opacity-50" disabled={blocked} onClick={() => void unlink({ record, links })}>Unlink</button>
+                {openRecord && <button type="button" className="underline" onClick={() => openRecord(record.record_id)}>{t("Open mistake")}</button>}
+                <button type="button" className="underline disabled:opacity-50" disabled={blocked} onClick={() => void unlink({ record, links })}>{t("Unlink")}</button>
               </div>
             </li>)}
           </ul>}
@@ -309,6 +310,7 @@ function LinkedMistakes({ api, doc, blocked, canLink, run, openRecord }) {
 }
 
 export default function CourseLibrary({ userId, onBusyChange, openRecord, initialTarget, onInitialTargetHandled }) {
+  const { t } = useTranslation();
   const { api, files, data, failure, busy, run, reload } = useCourseLibrary(userId);
   const [path, setPath] = useState({});
   const [expanded, setExpanded] = useState(() => new Set());
@@ -364,9 +366,9 @@ export default function CourseLibrary({ userId, onBusyChange, openRecord, initia
     setDocEditor(null);
     onInitialTargetHandled?.();
   }, [catalog, initialTarget, onInitialTargetHandled]);
-  if (!catalog) return <section className={panel} aria-label="Course Library">
-    {failure ? <><p role="alert">{failure}</p><button type="button" className={libraryButton} onClick={reload}>Retry library</button></>
-      : <p role="status">Loading Course Library…</p>}
+  if (!catalog) return <section className={panel} aria-label={t("Course Library")}>
+    {failure ? <><p role="alert">{t(failure)}</p><button type="button" className={libraryButton} onClick={reload}>{t("Retry library")}</button></>
+      : <p role="status">{t("Loading Course Library…")}</p>}
   </section>;
 
   const visible = entry => showArchived || !entry.archived_at;
@@ -459,7 +461,7 @@ export default function CourseLibrary({ userId, onBusyChange, openRecord, initia
   }
 
   async function deleteFolder(kind, row) {
-    if (!window.confirm(`Delete “${row.name}”?`)) return;
+    if (!window.confirm(t("Delete “{}”?", row.name))) return;
     if (!await run(signal => api.deleteFolder(kind, row, signal))) return;
     if (kind === 'year' && path.year === row.id) setPath({});
     if (kind === 'course' && path.course === row.id) setPath({ year: row.year_id, course: null, type: null });
@@ -498,8 +500,8 @@ export default function CourseLibrary({ userId, onBusyChange, openRecord, initia
 
   async function removeDocument(doc) {
     if (doc.state !== 'deleting' && !window.confirm(doc.state === 'ready'
-      ? `Permanently delete “${doc.title}” and its PDF?`
-      : `Cancel the upload for “${doc.title}”?`)) return;
+      ? t("Permanently delete “{}” and its PDF?", doc.title)
+      : t("Cancel the upload for “{}”?", doc.title))) return;
     const removed = await run(async signal => {
       const file = await files.remove(doc.file_id, signal);
       if (file.state !== 'deleted') throw new Error('Deletion is pending. Retry to finish removing the PDF.');
@@ -525,20 +527,19 @@ export default function CourseLibrary({ userId, onBusyChange, openRecord, initia
         {typeName(catalog, catalog.types.find(item => item.id === doc.resource_type_id))}
       </p>}
       <p className="wrap-anywhere text-xs text-gray-600 dark:text-gray-400">
-        {[formatBytes(doc.expected_bytes), sourceKinds[doc.source_kind]].filter(Boolean).join(' · ')}
+        {[formatBytes(doc.expected_bytes), t(sourceKinds[doc.source_kind])].filter(Boolean).join(' · ')}
       </p>
       <div className="flex flex-wrap gap-x-3 gap-y-1">
         {doc.state === 'ready' ? <>
           <LibraryPdfActions files={files} doc={doc} autoView={autoViewId === doc.id} />
-          <button type="button" className="underline" disabled={busy} onClick={() => showDocEditor(doc)}>Manage document</button>
+          <button type="button" className="underline" disabled={busy} onClick={() => showDocEditor(doc)}>{t("Manage document")}</button>
           <button type="button" className="text-red-700 underline dark:text-red-300" disabled={busy}
-            onClick={() => void removeDocument(doc)}>Delete document</button>
+            onClick={() => void removeDocument(doc)}>{t("Delete document")}</button>
         </> : <>
-          <span>{doc.state === 'deleting' ? 'Deletion pending' : 'Upload pending'}</span>
+          <span>{doc.state === 'deleting' ? t("Deletion pending") : t("Upload pending")}</span>
           {doc.state === 'pending' && <button type="button" className="underline" disabled={busy}
-            onClick={() => run(signal => files.recover(doc.file_id, signal))}>Check upload</button>}
-          {doc.state === 'pending' && <label className="cursor-pointer underline">Choose original PDF
-            <input type="file" className="sr-only" accept="application/pdf,.pdf" disabled={busy} aria-label={`Resume ${doc.title}`}
+            onClick={() => run(signal => files.recover(doc.file_id, signal))}>{t("Check upload")}</button>}
+          {doc.state === 'pending' && <label className="cursor-pointer underline">{t("Choose original PDF")}<input type="file" className="sr-only" accept="application/pdf,.pdf" disabled={busy} aria-label={t("Resume {}", doc.title)}
               onChange={event => {
                 const file = event.target.files[0];
                 event.target.value = '';
@@ -549,7 +550,7 @@ export default function CourseLibrary({ userId, onBusyChange, openRecord, initia
                 });
               }} /></label>}
           <button type="button" className="underline" disabled={busy} onClick={() => void removeDocument(doc)}>
-            {doc.state === 'deleting' ? 'Retry deletion' : 'Cancel upload'}</button>
+            {doc.state === 'deleting' ? t("Retry deletion") : t("Cancel upload")}</button>
         </>}
       </div>
     </div>
@@ -566,32 +567,32 @@ export default function CourseLibrary({ userId, onBusyChange, openRecord, initia
 
   return <section className="space-y-4 pt-4" aria-labelledby="course-library-heading">
     <header className="flex flex-wrap items-center gap-2">
-      <h2 id="course-library-heading" className="mr-auto text-lg font-semibold">Course Library</h2>
-      <input type="search" aria-label="Search documents" placeholder="Search documents" value={query} disabled={busy}
+      <h2 id="course-library-heading" className="mr-auto text-lg font-semibold">{t("Course Library")}</h2>
+      <input type="search" aria-label={t("Search documents")} placeholder={t("Search documents")} value={query} disabled={busy}
         onChange={event => setQuery(event.target.value)}
         className="w-full rounded-md border border-gray-300 bg-white px-2 py-1.5 text-sm sm:w-56 dark:border-gray-600 dark:bg-gray-900" />
       <button type="button" className={libraryButton} disabled={busy || !type || !activeType(catalog, type)}
-        onClick={() => showDocEditor(null)}>Add PDF</button>
-      <ActionsMenu label="Category actions" disabled={busy}
+        onClick={() => showDocEditor(null)}>{t("Add PDF")}</button>
+      <ActionsMenu label={t("Category actions")} disabled={busy}
         items={[{ label: 'New academic year', run: () => showFolderEditor('year', null, null) }]} />
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={showArchived} disabled={busy}
-        onChange={event => setShowArchived(event.target.checked)} />Show archived</label>
+        onChange={event => setShowArchived(event.target.checked)} />{t("Show archived")}</label>
     </header>
 
-    {failure && <div className="flex flex-wrap gap-2 text-sm"><p role="alert">{failure}</p>
-      <button type="button" className="underline" disabled={busy} onClick={reload}>Reload library</button></div>}
-    {progress && <p role="status" className="text-sm">{progress}…</p>}
+    {failure && <div className="flex flex-wrap gap-2 text-sm"><p role="alert">{t(failure)}</p>
+      <button type="button" className="underline" disabled={busy} onClick={reload}>{t("Reload library")}</button></div>}
+    {progress && <p role="status" className="text-sm">{t(progress)}…</p>}
     {folderEditor && <FolderForm key={`${folderEditor.kind}/${folderEditor.row?.id}`} editor={folderEditor} catalog={catalog}
       busy={busy} save={saveFolder} close={() => setFolderEditor(null)} />}
 
     <div className="grid gap-4 sm:grid-cols-[minmax(13rem,1fr)_minmax(0,2.5fr)] sm:items-start">
-      <aside className={`${panel} ${showDocsPane ? 'hidden' : 'block'} sm:block`} aria-label="Folder tree">
+      <aside className={`${panel} ${showDocsPane ? 'hidden' : 'block'} sm:block`} aria-label={t("Folder tree")}>
         <header className="flex items-center justify-between">
-          <h3 className="text-sm font-medium">Folders</h3>
+          <h3 className="text-sm font-medium">{t("Folders")}</h3>
           <button type="button" className="text-xs underline disabled:opacity-50" disabled={busy}
-            onClick={() => showFolderEditor('year', null, null)}>New academic year</button>
+            onClick={() => showFolderEditor('year', null, null)}>{t("New academic year")}</button>
         </header>
-        {!categories.length && <p className="text-sm">No folders yet.</p>}
+        {!categories.length && <p className="text-sm">{t("No folders yet.")}</p>}
         <ul className="space-y-0.5 text-sm">
           {categories.map(item => {
             const yearOpen = expanded.has(item.id);
@@ -602,16 +603,16 @@ export default function CourseLibrary({ userId, onBusyChange, openRecord, initia
                   disabled={busy} onClick={() => toggle(item.id)}><ChevronIcon open={yearOpen} /></button>
                 <button type="button" className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left" onClick={() => selectYear(item)}>
                   <FolderIcon open={yearOpen} /><span className="truncate wrap-anywhere">{item.name}</span>
-                  {item.archived_at && <span className="text-xs font-normal">(archived)</span>}
+                  {item.archived_at && <span className="text-xs font-normal">{t("(archived)")}</span>}
                 </button>
-                <ActionsMenu label={`Actions for ${item.name}`} disabled={busy} items={[
+                <ActionsMenu label={t("Actions for {}", item.name)} disabled={busy} items={[
                   { label: 'New course', disabled: !!item.archived_at, run: () => showFolderEditor('course', null, item.id) },
                   { label: 'Manage academic year', run: () => showFolderEditor('year', item, null) },
                   { label: 'Delete academic year', run: () => void deleteFolder('year', item) },
                 ]} />
               </div>
               {yearOpen && <ul className="ml-3 space-y-0.5 border-l border-gray-200 pl-2 dark:border-gray-700">
-                {!item.courses.length && <li className="px-2 py-1 text-xs text-gray-600 dark:text-gray-400">No courses</li>}
+                {!item.courses.length && <li className="px-2 py-1 text-xs text-gray-600 dark:text-gray-400">{t("No courses")}</li>}
                 {item.courses.map(child => {
                   const courseOpen = expanded.has(child.id);
                   return <li key={child.id}>
@@ -621,25 +622,25 @@ export default function CourseLibrary({ userId, onBusyChange, openRecord, initia
                         disabled={busy} onClick={() => toggle(child.id)}><ChevronIcon open={courseOpen} /></button>
                       <button type="button" className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left" onClick={() => selectCourse(item, child)}>
                         <FolderIcon open={courseOpen} /><span className="truncate wrap-anywhere">{child.name}</span>
-                        {child.archived_at && <span className="text-xs font-normal">(archived)</span>}
+                        {child.archived_at && <span className="text-xs font-normal">{t("(archived)")}</span>}
                       </button>
-                      <ActionsMenu label={`Actions for ${child.name}`} disabled={busy} items={[
+                      <ActionsMenu label={t("Actions for {}", child.name)} disabled={busy} items={[
                         { label: 'New resource type', disabled: !!child.archived_at || !!item.archived_at, run: () => showFolderEditor('type', null, child.id) },
                         { label: 'Manage course', run: () => showFolderEditor('course', child, item.id) },
                         { label: 'Delete course', run: () => void deleteFolder('course', child) },
                       ]} />
                     </div>
                     {courseOpen && <ul className="ml-3 space-y-0.5 border-l border-gray-200 pl-2 dark:border-gray-700">
-                      {!child.types.length && <li className="px-2 py-1 text-xs text-gray-600 dark:text-gray-400">No resource types</li>}
+                      {!child.types.length && <li className="px-2 py-1 text-xs text-gray-600 dark:text-gray-400">{t("No resource types")}</li>}
                       {child.types.map(leaf => <li key={leaf.id}>
                         <div className={`flex items-center gap-1 rounded-md px-1 py-0.5 ${path.type === leaf.id ? 'bg-blue-100 font-medium dark:bg-gray-700' : 'hover:bg-gray-50 dark:hover:bg-gray-700/50'}`}>
                           <button type="button" aria-current={path.type === leaf.id ? 'page' : undefined}
                             className="flex min-w-0 flex-1 items-center gap-2 py-1 pl-6 text-left"
                             onClick={() => openType(child, leaf)}>
                             <FolderIcon open={path.type === leaf.id} /><span className="truncate wrap-anywhere">{leaf.name}</span>
-                            {leaf.archived_at && <span className="text-xs font-normal">(archived)</span>}
+                            {leaf.archived_at && <span className="text-xs font-normal">{t("(archived)")}</span>}
                           </button>
-                          <ActionsMenu label={`Actions for ${leaf.name}`} disabled={busy} items={[
+                          <ActionsMenu label={t("Actions for {}", leaf.name)} disabled={busy} items={[
                             { label: 'Add PDF', disabled: !activeType(catalog, leaf) || busy, run: () => { openType(child, leaf); showDocEditor(null); } },
                             { label: 'Manage resource type', run: () => showFolderEditor('type', leaf, child.id) },
                             { label: 'Delete resource type', run: () => void deleteFolder('type', leaf) },
@@ -655,22 +656,22 @@ export default function CourseLibrary({ userId, onBusyChange, openRecord, initia
         </ul>
       </aside>
 
-      <section className={`${panel} ${showDocsPane ? 'block' : 'hidden'} min-w-0 sm:block`} aria-label="Library documents">
-        <nav aria-label="Folder path" className="flex flex-wrap items-center gap-x-1 gap-y-1 text-sm">
-          {pane === 'docs' && <button type="button" className="mr-1 underline sm:hidden" onClick={() => setPane('tree')}>← Folders</button>}
+      <section className={`${panel} ${showDocsPane ? 'block' : 'hidden'} min-w-0 sm:block`} aria-label={t("Library documents")}>
+        <nav aria-label={t("Folder path")} className="flex flex-wrap items-center gap-x-1 gap-y-1 text-sm">
+          {pane === 'docs' && <button type="button" className="mr-1 underline sm:hidden" onClick={() => setPane('tree')}>{t("← Folders")}</button>}
           {crumbs.map((crumb, index) => <span key={crumb.label} className="flex items-center gap-1">
             {index > 0 && <span aria-hidden="true" className="text-gray-400">/</span>}
-            <button type="button" className="underline underline-offset-2" onClick={crumb.run}>{crumb.label}</button>
+            <button type="button" className="underline underline-offset-2" onClick={crumb.run}>{t(crumb.label)}</button>
           </span>)}
           {searching && <>
             <span aria-hidden="true" className="text-gray-400">/</span>
-            <span className="font-medium">Search results</span>
+            <span className="font-medium">{t("Search results")}</span>
           </>}
         </nav>
 
         {searching ? <>
-          <h3 className="font-medium">Search results <span className="text-xs font-normal text-gray-600 dark:text-gray-400">({results.length})</span></h3>
-          {!results.length && <p className="text-sm">No documents match “{query.trim()}”.</p>}
+          <h3 className="font-medium">{t("Search results")} <span className="text-xs font-normal text-gray-600 dark:text-gray-400">({results.length})</span></h3>
+          {!results.length && <p className="text-sm">{t("No documents match “")}{query.trim()}”.</p>}
           {!!results.length && <ul className="divide-y divide-gray-200 dark:divide-gray-700">
             {results.map(doc => <li key={doc.id}>
               <button type="button" className="flex w-full items-start gap-2 rounded px-1 py-2 text-left text-sm hover:bg-blue-50 dark:hover:bg-gray-700"
@@ -681,53 +682,51 @@ export default function CourseLibrary({ userId, onBusyChange, openRecord, initia
               </button>
             </li>)}
           </ul>}
-        </> : !year ? <p className="text-sm text-gray-600 dark:text-gray-400">Select a folder to browse documents.</p>
-          : !course ? <p className="text-sm text-gray-600 dark:text-gray-400">Select a course to view its contents.</p>
+        </> : !year ? <p className="text-sm text-gray-600 dark:text-gray-400">{t("Select a folder to browse documents.")}</p>
+          : !course ? <p className="text-sm text-gray-600 dark:text-gray-400">{t("Select a course to view its contents.")}</p>
             : !type ? <>
               <header className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="flex items-center gap-2 font-medium"><FolderIcon open /> {course.name}</h3>
               </header>
-              <div role="tablist" aria-label="Course contents" className="flex flex-wrap gap-2 text-sm">
+              <div role="tablist" aria-label={t("Course contents")} className="flex flex-wrap gap-2 text-sm">
                 <button type="button" role="tab" id="course-documents-tab" aria-selected={courseTab === 'documents'}
                   aria-controls="course-documents" onClick={() => setCourseTab('documents')}
                   className={`rounded-md border px-3 py-1.5 ${courseTab === 'documents'
                     ? 'border-blue-200 bg-blue-50 font-medium dark:border-gray-600 dark:bg-gray-700'
-                    : 'border-gray-200 dark:border-gray-700'}`}>
-                  Documents ({courseDocuments.length})
+                    : 'border-gray-200 dark:border-gray-700'}`}>{t("Documents (")}{courseDocuments.length})
                 </button>
                 <button type="button" role="tab" id="course-related-tab" aria-selected={courseTab === 'related'}
                   aria-controls="course-related" onClick={() => setCourseTab('related')}
                   className={`rounded-md border px-3 py-1.5 ${courseTab === 'related'
                     ? 'border-blue-200 bg-blue-50 font-medium dark:border-gray-600 dark:bg-gray-700'
-                    : 'border-gray-200 dark:border-gray-700'}`}>
-                  Related Mistakes ({relatedForCourse.loading ? '…' : relatedForCourse.rows.length})
+                    : 'border-gray-200 dark:border-gray-700'}`}>{t("Related Mistakes (")}{relatedForCourse.loading ? '…' : relatedForCourse.rows.length})
                 </button>
               </div>
               {courseTab === 'documents'
                 ? <div role="tabpanel" id="course-documents" aria-labelledby="course-documents-tab" className="space-y-2">
                   {!courseDocuments.length && <div className="rounded-md border border-dashed border-gray-300 p-4 text-sm dark:border-gray-700">
-                    <p>No documents yet. Add your first course resource.</p>
+                    <p>{t("No documents yet. Add your first course resource.")}</p>
                     {!catalog.types.some(item => item.course_id === course.id) &&
-                      <p className="mt-1 text-xs text-gray-600 dark:text-gray-400">Create a resource type in this course, then add a PDF.</p>}
+                      <p className="mt-1 text-xs text-gray-600 dark:text-gray-400">{t("Create a resource type in this course, then add a PDF.")}</p>}
                   </div>}
                   {!!courseDocuments.length && <ul className="divide-y divide-gray-200 dark:divide-gray-700">
                     {courseDocuments.map(doc => documentRow(doc, true))}
                   </ul>}
                 </div>
                 : <div role="tabpanel" id="course-related" aria-labelledby="course-related-tab" className="space-y-2">
-                  {relatedForCourse.error ? <p role="alert">Couldn’t load related mistakes.{' '}
-                    <button type="button" className="underline" onClick={() => setRelatedRetry(value => value + 1)}>Retry</button>
-                  </p> : relatedForCourse.loading ? <p role="status">Loading related mistakes…</p>
-                    : !relatedForCourse.rows.length ? <p className="text-sm">No related mistakes in this course.</p>
-                      : <ul aria-label="Related mistakes" className="divide-y divide-gray-200 dark:divide-gray-700">
+                  {relatedForCourse.error ? <p role="alert">{t("Couldn’t load related mistakes.")}{' '}
+                    <button type="button" className="underline" onClick={() => setRelatedRetry(value => value + 1)}>{t("Retry")}</button>
+                  </p> : relatedForCourse.loading ? <p role="status">{t("Loading related mistakes…")}</p>
+                    : !relatedForCourse.rows.length ? <p className="text-sm">{t("No related mistakes in this course.")}</p>
+                      : <ul aria-label={t("Related mistakes")} className="divide-y divide-gray-200 dark:divide-gray-700">
                         {relatedForCourse.rows.map(record => <li key={record.id} className="flex flex-wrap items-start justify-between gap-2 py-2 text-sm">
                           <div className="min-w-0">
                             <p className="wrap-anywhere font-medium">{recordLabel(record)}</p>
                             <p className="text-xs text-gray-600 dark:text-gray-400">
-                              {record.archived_at ? 'archived' : record.workflow} · {new Date(record.captured_at).toLocaleDateString()}
+                              {record.archived_at ? t('Archived') : t(record.workflow)} · {new Date(record.captured_at).toLocaleDateString()}
                             </p>
                           </div>
-                          {openRecord && <button type="button" className="underline" onClick={() => openRecord(record.id)}>Open mistake</button>}
+                          {openRecord && <button type="button" className="underline" onClick={() => openRecord(record.id)}>{t("Open mistake")}</button>}
                         </li>)}
                       </ul>}
                 </div>}
@@ -737,7 +736,7 @@ export default function CourseLibrary({ userId, onBusyChange, openRecord, initia
                   <span className="text-xs font-normal text-gray-600 dark:text-gray-400">({documents.length})</span></h3>
               </header>
               {!documents.length && <div className="rounded-md border border-dashed border-gray-300 p-4 text-sm dark:border-gray-700">
-                <p>No documents in this resource type.</p>
+                <p>{t("No documents in this resource type.")}</p>
               </div>}
               {!!documents.length && <ul className="divide-y divide-gray-200 dark:divide-gray-700">
                 {documents.map(doc => documentRow(doc))}

@@ -1,3 +1,4 @@
+import { useTranslation } from "../../locale/languageContext.js";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase.js';
 import { fetchAccountOverview, registeredDays } from '../../lib/accountOverview.js';
@@ -5,13 +6,14 @@ import AISettings from './AISettings.jsx';
 import FlashcardProfile from './FlashcardProfile.jsx';
 import MistakeProfile from './MistakeProfile.jsx';
 
-const formatDate = (value) => value && !Number.isNaN(new Date(value).getTime())
-  ? new Date(value).toLocaleDateString('zh-CN') : '—';
+const formatDate = (value, language) => value && !Number.isNaN(new Date(value).getTime())
+  ? new Date(value).toLocaleDateString(language) : '—';
 
 const panels = [['ai', 'AI API'], ['mistakes', 'Mistake Profile'], ['cards', 'Flashcard Profile']];
 
 export default function UserProfile({ user, mistakeBookEnabled, panel, onChangePanel,
   onOpenEditor, onDeckAction, onOverviewLoaded, aiSettings, onSaveAISettings }) {
+  const { t, language } = useTranslation();
   const [overview, setOverview] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -60,35 +62,35 @@ export default function UserProfile({ user, mistakeBookEnabled, panel, onChangeP
     };
   }, [load, user.id, showCards]);
 
-  const username = overview?.username || user.user_metadata?.username || '未设置用户名';
+  const username = overview?.username || user.user_metadata?.username || t('未设置用户名');
   const days = registeredDays(user.created_at);
-  return <main className="user-profile-page" aria-label="个人信息">
+  return <main className="user-profile-page" aria-label={t("个人信息")}>
     <div className="profile-container">
       <header className="profile-identity">
         <div className="profile-avatar" aria-hidden="true">{Array.from(username)[0].toUpperCase()}</div>
         <div className="profile-heading">
-          <p className="profile-eyebrow">个人信息</p>
+          <p className="profile-eyebrow">{t("个人信息")}</p>
           <h1>{username}</h1>
-          <p>{user.email || '未绑定邮箱'}
-            {user.email && <span className="profile-email-status">{user.email_confirmed_at ? '已确认' : '未确认'}</span>}
+          <p>{user.email || t("未绑定邮箱")}
+            {user.email && <span className="profile-email-status">{user.email_confirmed_at ? t("已确认") : t("未确认")}</span>}
           </p>
         </div>
         <dl className="profile-account-details">
-          <div><dt>注册日期</dt><dd>{formatDate(user.created_at)}</dd></div>
-          <div><dt>注册天数</dt><dd>{days == null ? '—' : days + ' 天'}</dd></div>
+          <div><dt>{t("注册日期")}</dt><dd>{formatDate(user.created_at, language)}</dd></div>
+          <div><dt>{t("注册天数")}</dt><dd>{days == null ? '—' : t(days === 1 ? '{} day' : '{} days', days)}</dd></div>
         </dl>
       </header>
 
-      <div className="profile-panels" role="group" aria-label="个人设置与统计">
+      <div className="profile-panels" role="group" aria-label={t("个人设置与统计")}>
         {panels.map(([id, label]) => (id !== 'mistakes' || mistakeBookEnabled) &&
-          <button key={id} aria-pressed={panel === id} onClick={() => onChangePanel(id)}>{label}</button>)}
+          <button key={id} aria-pressed={panel === id} onClick={() => onChangePanel(id)}>{t(label)}</button>)}
       </div>
       <div hidden={panel !== 'ai'}>
         <AISettings settings={aiSettings} onSave={onSaveAISettings} />
       </div>
       {mistakeBookEnabled && panel === 'mistakes' && <MistakeProfile userId={user.id} />}
       {showCards && <FlashcardProfile overview={overview} loading={loading} error={error} load={load}
-        onDeckAction={onDeckAction} onOpenEditor={onOpenEditor} formatDate={formatDate} />}
+        onDeckAction={onDeckAction} onOpenEditor={onOpenEditor} formatDate={value => formatDate(value, language)} />}
     </div>
   </main>;
 }

@@ -1,3 +1,4 @@
+import { useTranslation } from "./locale/languageContext.js";
 import { lazy, Suspense, useState, useEffect, useCallback } from 'react';
 import WorkspaceLayout from './components/WorkspaceLayout.jsx';
 import Toolbar from './components/Toolbar/Toolbar.jsx';
@@ -27,12 +28,14 @@ const MistakeBook = lazy(() => import('./components/MistakeBook/MistakeBook.jsx'
   .catch(() => ({ default: MistakeBookUnavailable })));
 
 function MistakeBookUnavailable({ navigation }) {
+  const { t } = useTranslation();
   return <WorkspaceLayout navigation={navigation}>
-    <p className="p-6 text-sm" role="alert">Mistake Book couldn’t load. Save any card drafts, then reload the page to retry.</p>
+    <p className="p-6 text-sm" role="alert">{t("Mistake Book couldn’t load. Save any card drafts, then reload the page to retry.")}</p>
   </WorkspaceLayout>;
 }
 
 function App({ user, accountBar }) {
+  const { t } = useTranslation();
   const {
     error: dbError,
     fetchDecks,
@@ -87,7 +90,7 @@ function App({ user, accountBar }) {
   const { cancel: cancelAI, busy: aiBusy } = ai;
   const handleGenerateAI = () => {
     if (saving || aiBusy || !selectedDeckId) return;
-    if (back.trim() && !window.confirm('AI回答将替换当前反面内容，是否继续？')) return;
+    if (back.trim() && !window.confirm(t("AI回答将替换当前反面内容，是否继续？"))) return;
     void ai.generate();
   };
   function navigate(destination, bookView = 'inbox') {
@@ -112,7 +115,7 @@ function App({ user, accountBar }) {
   const createFromHome = () => {
     // A new-card draft resumes in place. Never turn an edit into a new card.
     if (editingCardId) {
-      if (dirty && !window.confirm('Discard your unsaved edits and create a new flashcard?')) return;
+      if (dirty && !window.confirm(t("Discard your unsaved edits and create a new flashcard?"))) return;
       setFront('');
       setBack('');
       setEditingCardId(null);
@@ -130,7 +133,7 @@ function App({ user, accountBar }) {
   // ── Deck selection ───────────────────────────────────────────────
   const handleSelectDeck = useCallback((id, name) => {
     if (saving || id === selectedDeckId) return;
-    if (dirty && !window.confirm('Discard unsaved changes and switch decks?')) return;
+    if (dirty && !window.confirm(t("Discard unsaved changes and switch decks?"))) return;
     cancelAI();
     setFront('');
     setBack('');
@@ -141,12 +144,12 @@ function App({ user, accountBar }) {
     setSelectedDeckName(name);
     setBrowsing(false);
     setFeedback(null);
-  }, [saving, dirty, selectedDeckId, cancelAI]);
+  }, [saving, dirty, selectedDeckId, cancelAI, t]);
 
   // ── Deck creation ────────────────────────────────────────────────
   const handleCreateDeck = useCallback(
     async (name) => {
-      if (saving || (dirty && !window.confirm('Discard unsaved changes and create a deck?'))) return;
+      if (saving || (dirty && !window.confirm(t("Discard unsaved changes and create a deck?")))) return;
       cancelAI();
       const deck = await createDeck(name);
       if (deck) {
@@ -163,7 +166,7 @@ function App({ user, accountBar }) {
         setTimeout(() => setFeedback(null), 2500);
       }
     },
-    [createDeck, saving, dirty, cancelAI],
+    [createDeck, saving, dirty, cancelAI, t],
   );
 
   // ── Deck deletion ────────────────────────────────────────────────
@@ -213,7 +216,7 @@ function App({ user, accountBar }) {
       setReviewDeckId(deck.id);
       return;
     }
-    if (dirty && !window.confirm('当前闪卡有未保存的修改，是否放弃修改并打开卡包？')) return;
+    if (dirty && !window.confirm(t("当前闪卡有未保存的修改，是否放弃修改并打开卡包？"))) return;
     cancelAI();
     setFront('');
     setBack('');
@@ -225,7 +228,7 @@ function App({ user, accountBar }) {
     setSelectedDeckName(deck.name);
     setBrowsing(action === 'browse');
     setWorkspace('cards');
-  }, [saving, dirty, cancelAI]);
+  }, [saving, dirty, cancelAI, t]);
 
   useEffect(() => {
     let active = true;
@@ -256,7 +259,7 @@ function App({ user, accountBar }) {
 
   // ── Edit card (populate editor from card list) ──────────────────
   const handleEditCard = useCallback((card) => {
-    if (dirty && !window.confirm('Discard your unsaved changes and edit this card?')) return;
+    if (dirty && !window.confirm(t("Discard your unsaved changes and edit this card?"))) return;
     cancelAI();
     setFront(card.front || '');
     setBack(card.back || '');
@@ -264,7 +267,7 @@ function App({ user, accountBar }) {
     setDirty(false);
     setBrowsing(false);
     setFeedback(null);
-  }, [cancelAI, dirty]);
+  }, [cancelAI, dirty, t]);
 
   // ── Delete card ──────────────────────────────────────────────────
   const handleDeleteCard = useCallback(
@@ -371,7 +374,7 @@ function App({ user, accountBar }) {
 
   if (workspace === 'mistake-book') return (
     <Suspense fallback={<WorkspaceLayout navigation={navigation}>
-      <p className="p-6 text-sm" role="status">Loading Mistake Book…</p>
+      <p className="p-6 text-sm" role="status">{t("Loading Mistake Book…")}</p>
     </WorkspaceLayout>}>
       <MistakeBook userId={user.id} navigation={navigation} initialView={mistakeView} />
     </Suspense>
@@ -421,7 +424,7 @@ function App({ user, accountBar }) {
                 : 'text-red-700 bg-red-50 dark:text-red-300 dark:bg-red-900/20 border-red-200 dark:border-red-800'
           }`}
         >
-          {feedback.message}
+          {t(feedback.message)}
         </div>
       )}
 

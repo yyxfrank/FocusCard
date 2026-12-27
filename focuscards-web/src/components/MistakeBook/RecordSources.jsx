@@ -1,3 +1,4 @@
+import { useTranslation } from "../../locale/languageContext.js";
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useCourseLibrary } from '../../hooks/useCourseLibrary.js';
 import { activeType, documentPath, sourceKinds, typeName } from '../../lib/mistakeBook/library.js';
@@ -12,6 +13,7 @@ function locator(link) {
 }
 
 function LocatorForm({ link, busy, save, close }) {
+  const { t } = useTranslation();
   const [page, setPage] = useState(link.page ?? '');
   const [question, setQuestion] = useState(link.question ?? '');
   const [note, setNote] = useState(link.note ?? '');
@@ -21,43 +23,45 @@ function LocatorForm({ link, busy, save, close }) {
     void save({ id: link.id, documentId: link.document_id, page, question, note, revision: link.revision });
   }}>
     <fieldset disabled={busy} className="space-y-3">
-      <legend className="font-medium">Edit locator</legend>
-      <label className="block">Page number<input type="number" min="1" max="2147483647" className={libraryControl}
+      <legend className="font-medium">{t("Edit locator")}</legend>
+      <label className="block">{t("Page number")}<input type="number" min="1" max="2147483647" className={libraryControl}
         value={page} onChange={event => setPage(event.target.value)} /></label>
-      <label className="block">Question locator<input className={libraryControl} maxLength={120} value={question}
+      <label className="block">{t("Question locator")}<input className={libraryControl} maxLength={120} value={question}
         onChange={event => setQuestion(event.target.value)} /></label>
-      <label className="block">Locator note<textarea className={libraryControl} maxLength={1000} value={note}
+      <label className="block">{t("Locator note")}<textarea className={libraryControl} maxLength={1000} value={note}
         onChange={event => setNote(event.target.value)} /></label>
       <div className="flex flex-wrap gap-2">
-        <button type="submit" className={libraryButton}>Save locator</button>
-        <button type="button" className={libraryButton} onClick={close}>Cancel</button>
+        <button type="submit" className={libraryButton}>{t("Save locator")}</button>
+        <button type="button" className={libraryButton} onClick={close}>{t("Cancel")}</button>
       </div>
     </fieldset>
   </form>;
 }
 
 function ConflictForm({ entries, busy, save, close }) {
+  const { t } = useTranslation();
   const [id] = useState(() => crypto.randomUUID());
   const [first, setFirst] = useState('');
   const [second, setSecond] = useState('');
   const [text, setText] = useState('');
   return <form onSubmit={event => { event.preventDefault(); void save({ id, first, second, text }); }}>
     <fieldset disabled={busy} className="space-y-2 rounded-md border border-gray-200 p-3 dark:border-gray-700">
-      <legend className="font-medium">Source conflict note</legend>
-      <LibrarySelect label="First citation" value={first} onChange={setFirst} entries={entries} empty="Select a citation" required />
-      <LibrarySelect label="Second citation" value={second} onChange={setSecond} entries={entries.filter(entry => entry.id !== first)}
-        empty="Select a different citation" required />
-      <label className="block">Your assessment<textarea className={libraryControl} required maxLength={3000} value={text}
+      <legend className="font-medium">{t("Source conflict note")}</legend>
+      <LibrarySelect label={t("First citation")} value={first} onChange={setFirst} entries={entries} empty={t("Select a citation")} required />
+      <LibrarySelect label={t("Second citation")} value={second} onChange={setSecond} entries={entries.filter(entry => entry.id !== first)}
+        empty={t("Select a different citation")} required />
+      <label className="block">{t("Your assessment")}<textarea className={libraryControl} required maxLength={3000} value={text}
         onChange={event => setText(event.target.value)} /></label>
       <div className="flex gap-2">
-        <button className={libraryButton} type="submit" disabled={!first || !second || first === second || !text.trim()}>Save conflict note</button>
-        <button className={libraryButton} type="button" onClick={close}>Cancel</button>
+        <button className={libraryButton} type="submit" disabled={!first || !second || first === second || !text.trim()}>{t("Save conflict note")}</button>
+        <button className={libraryButton} type="button" onClick={close}>{t("Cancel")}</button>
       </div>
     </fieldset>
   </form>;
 }
 
 function DocumentPicker({ catalog, linkedIds, busy, confirm, close }) {
+  const { t } = useTranslation();
   const dialog = useRef(null);
   const [text, setText] = useState('');
   const [selected, setSelected] = useState(() => new Set());
@@ -92,14 +96,13 @@ function DocumentPicker({ catalog, linkedIds, busy, confirm, close }) {
   return <dialog ref={dialog} aria-labelledby="link-resources-title" onCancel={event => { event.preventDefault(); close(); }}
     className={dialogClass}>
     <header className="mb-3 flex items-center gap-3">
-      <h4 id="link-resources-title" className="mr-auto font-semibold">Link course material</h4>
-      <button type="button" className="underline" onClick={close}>Close</button>
+      <h4 id="link-resources-title" className="mr-auto font-semibold">{t("Link course material")}</h4>
+      <button type="button" className="underline" onClick={close}>{t("Close")}</button>
     </header>
-    <label className="block text-sm">Search course materials
-      <input type="search" autoFocus className={`${libraryControl} mt-1`} value={text} onChange={event => setText(event.target.value)} />
+    <label className="block text-sm">{t("Search course materials")}<input type="search" autoFocus className={`${libraryControl} mt-1`} value={text} onChange={event => setText(event.target.value)} />
     </label>
     <div className="mt-3 text-sm">
-      {!candidates.length ? <p>No matching documents.</p>
+      {!candidates.length ? <p>{t("No matching documents.")}</p>
         : <ul className="max-h-72 divide-y divide-gray-200 overflow-y-auto dark:divide-gray-700">
           {candidates.map(({ doc, path }) => {
             const linked = linkedIds.has(doc.id);
@@ -119,23 +122,23 @@ function DocumentPicker({ catalog, linkedIds, busy, confirm, close }) {
     </div>
     <footer className="mt-3 flex flex-wrap items-center gap-2">
       <button type="button" className="rounded-md bg-blue-600 px-3 py-1.5 text-sm text-white disabled:opacity-50"
-        disabled={busy || !selected.size} onClick={() => confirm([...selected])}>
-        Link selected{selected.size ? ` (${selected.size})` : ''}
+        disabled={busy || !selected.size} onClick={() => confirm([...selected])}>{t("Link selected")}{selected.size ? ` (${selected.size})` : ''}
       </button>
-      <button type="button" className={libraryButton} onClick={close}>Cancel</button>
+      <button type="button" className={libraryButton} onClick={close}>{t("Cancel")}</button>
     </footer>
   </dialog>;
 }
 
 export default function RecordSources({ userId, record, disabled }) {
+  const { t } = useTranslation();
   const { api, files, data, failure, busy, run, reload } = useCourseLibrary(userId, record.id);
   const [editing, setEditing] = useState(null);
   const [picking, setPicking] = useState(false);
   const [conflict, setConflict] = useState(false);
   const blocked = busy || disabled;
 
-  if (!data) return failure ? <div className="mt-2"><p role="alert">{failure}</p>
-    <button type="button" className={libraryButton} onClick={reload}>Retry sources</button></div> : <p role="status">Loading sources…</p>;
+  if (!data) return failure ? <div className="mt-2"><p role="alert">{t(failure)}</p>
+    <button type="button" className={libraryButton} onClick={reload}>{t("Retry sources")}</button></div> : <p role="status">{t("Loading sources…")}</p>;
 
   const { catalog, sources } = data;
   const docs = new Map(catalog.documents.map(doc => [doc.id, doc]));
@@ -160,52 +163,50 @@ export default function RecordSources({ userId, record, disabled }) {
   }
 
   return <div className="mt-3 space-y-3">
-    {failure && <div><p role="alert">{failure}</p><button type="button" className="underline" onClick={reload}>Reload sources</button></div>}
-    <section aria-label="Linked Resources" className="space-y-2">
+    {failure && <div><p role="alert">{t(failure)}</p><button type="button" className="underline" onClick={reload}>{t("Reload sources")}</button></div>}
+    <section aria-label={t("Linked Resources")} className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h4 className="font-medium">Linked Resources <span className="text-xs font-normal text-gray-600 dark:text-gray-400">({sources.links.length})</span></h4>
-        <button type="button" className={libraryButton} disabled={blocked} onClick={() => setPicking(true)}>
-          + Link course material
-        </button>
+        <h4 className="font-medium">{t("Linked Resources")} <span className="text-xs font-normal text-gray-600 dark:text-gray-400">({sources.links.length})</span></h4>
+        <button type="button" className={libraryButton} disabled={blocked} onClick={() => setPicking(true)}>{t("+ Link course material")}</button>
       </div>
-      {!sources.links.length && <p>No linked resources.</p>}
-      {!!sources.links.length && <ol className="divide-y divide-gray-200 dark:divide-gray-700" aria-label="Linked documents">
+      {!sources.links.length && <p>{t("No linked resources.")}</p>}
+      {!!sources.links.length && <ol className="divide-y divide-gray-200 dark:divide-gray-700" aria-label={t("Linked documents")}>
         {sources.links.map(link => {
           const doc = docs.get(link.document_id);
           const folder = catalog.types.find(type => type.id === doc?.resource_type_id);
           return <li key={link.id} className="space-y-1 py-2">
             <p className="flex items-start gap-2 wrap-anywhere font-medium">
               <PdfIcon className="mt-0.5 size-4" />
-              <span>{doc?.title ?? 'Unavailable document'}{doc?.archived_at && ' (archived)'}</span>
+              <span>{doc?.title ?? t("Unavailable document")}{doc?.archived_at && ' (archived)'}</span>
             </p>
-            {folder && <p className="wrap-anywhere text-xs text-gray-600 dark:text-gray-400">{typeName(catalog, folder)} · {sourceKinds[doc.source_kind]}</p>}
+            {folder && <p className="wrap-anywhere text-xs text-gray-600 dark:text-gray-400">{typeName(catalog, folder)} · {t(sourceKinds[doc.source_kind])}</p>}
             {locator(link) && <p className="wrap-anywhere">{locator(link)}</p>}
             {link.note && <p className="whitespace-pre-wrap wrap-anywhere">{link.note}</p>}
             <div className="flex flex-wrap gap-x-3 gap-y-1">
               {doc?.state === 'ready' && <LibraryPdfActions files={files} doc={doc} page={link.page} />}
               <button type="button" className="underline" disabled={blocked}
-                onClick={() => setEditing(link.id)}>Edit locator</button>
+                onClick={() => setEditing(link.id)}>{t("Edit locator")}</button>
               <button type="button" className="underline" disabled={blocked} onClick={() => {
-                if (window.confirm('Unlink this resource?')) void run(signal => api.unlink(record.id, link, signal), 'Could not unlink this resource.');
-              }}>Unlink</button>
+                if (window.confirm(t("Unlink this resource?"))) void run(signal => api.unlink(record.id, link, signal), 'Could not unlink this resource.');
+              }}>{t("Unlink")}</button>
             </div>
             {editing === link.id && <LocatorForm link={link} busy={blocked} save={saveLink} close={() => setEditing(null)} />}
           </li>;
         })}
       </ol>}
     </section>
-    {!!sources.conflicts.length && <section className="space-y-2" aria-label="Source conflicts">
-      <h4 className="font-medium">Source conflicts</h4>
+    {!!sources.conflicts.length && <section className="space-y-2" aria-label={t("Source conflicts")}>
+      <h4 className="font-medium">{t("Source conflicts")}</h4>
       {sources.conflicts.map(note => <article key={note.id} className="space-y-1 rounded-md border border-gray-200 p-2 dark:border-gray-700">
         <p className="wrap-anywhere">{citation(note.first_link_id)} ↔ {citation(note.second_link_id)}</p>
         <p className="whitespace-pre-wrap wrap-anywhere">{note.note}</p>
         <button type="button" className="underline" disabled={blocked} onClick={() => {
-          if (window.confirm('Remove this conflict note?')) void run(signal => api.saveConflict(record.id, note, true, signal));
-        }}>Remove conflict note</button>
+          if (window.confirm(t("Remove this conflict note?"))) void run(signal => api.saveConflict(record.id, note, true, signal));
+        }}>{t("Remove conflict note")}</button>
       </article>)}
     </section>}
     {!conflict && entries.length >= 2 && <button type="button" className={libraryButton} disabled={blocked}
-      onClick={() => setConflict(true)}>Add conflict note</button>}
+      onClick={() => setConflict(true)}>{t("Add conflict note")}</button>}
     {conflict && <ConflictForm entries={entries} busy={blocked} close={() => setConflict(false)} save={async note => {
       if (await run(signal => api.saveConflict(record.id, note, false, signal))) setConflict(false);
     }} />}

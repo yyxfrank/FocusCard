@@ -1,7 +1,9 @@
+import { useTranslation } from "../../locale/languageContext.js";
 import { useEffect, useState } from 'react';
 import Attachments from './Attachments.jsx';
 
 export default function CaptureRecovery({ api, userId, version, onRecovered }) {
+  const { t } = useTranslation();
   const [groups, setGroups] = useState([]);
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -43,14 +45,14 @@ export default function CaptureRecovery({ api, userId, version, onRecovered }) {
 
   if (!groups.length && !failed) return null;
   return <section aria-labelledby="capture-recovery-title" className="mt-4 rounded-lg border border-gray-200 p-3 dark:border-gray-700">
-    <h2 id="capture-recovery-title" className="font-semibold">Pending image uploads</h2>
-    {failed && <p role="alert" className="text-sm">Couldn’t check for pending uploads.</p>}
-    <p className="mb-2 text-sm">Choose the original file to resume. Clipboard images need to be saved as files before you can reselect them.</p>
-    <button type="button" className="text-sm underline" onClick={() => setAttempt(value => value + 1)}>Check pending uploads</button>
+    <h2 id="capture-recovery-title" className="font-semibold">{t("Pending image uploads")}</h2>
+    {failed && <p role="alert" className="text-sm">{t("Couldn’t check for pending uploads.")}</p>}
+    <p className="mb-2 text-sm">{t("Choose the original file to resume. Clipboard images need to be saved as files before you can reselect them.")}</p>
+    <button type="button" className="text-sm underline" onClick={() => setAttempt(value => value + 1)}>{t("Check pending uploads")}</button>
     {groups.map(([id, pending]) => <details key={id} className="mt-2"
       onToggle={event => { const open = event.currentTarget.open; setOpened(previous => ({ ...previous, [id]: open })); }}>
       <summary className="cursor-pointer wrap-anywhere text-sm">
-        {pending[0].original_filename}{pending.length > 1 && ` and ${pending.length - 1} more`}
+        {pending[0].original_filename}{pending.length > 1 && t(" and {} more", pending.length - 1)}
       </summary>
       {opened[id] && <Attachments userId={userId} recordId={id} recovery onChanged={onRecovered} />}
     </details>)}

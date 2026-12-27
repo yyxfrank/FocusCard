@@ -1,3 +1,4 @@
+import { useTranslation } from "../../locale/languageContext.js";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../../lib/supabase.js';
 import { createReviewApi } from '../../lib/review.js';
@@ -10,6 +11,7 @@ const api = createReviewApi(supabase);
 const button = 'px-4 py-2 rounded-lg bg-blue-600 text-white disabled:opacity-40';
 
 export default function ReviewPane({ deckId, navigation, onClose }) {
+  const { t } = useTranslation();
   const [summary, setSummary] = useState(null);
   const [limit, setLimit] = useState(20);
   const [queue, setQueue] = useState([]);
@@ -78,41 +80,40 @@ export default function ReviewPane({ deckId, navigation, onClose }) {
     <div className="review-page h-full overflow-y-auto bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100">
       <div className="max-w-3xl mx-auto p-4 sm:p-8 flex flex-col gap-5">
         <header className="flex items-center justify-between gap-3">
-          <h1 className="text-xl font-semibold">Review · {summary?.deck.name ?? 'Deck'}</h1>
+          <h1 className="text-xl font-semibold">{t("Review ·")} {summary?.deck.name ?? t("Deck")}</h1>
         </header>
-        {error && <div role="alert" className="rounded-lg bg-red-50 text-red-700 p-3">{error}</div>}
-        {loading ? <p role="status">Loading…</p> : phase === 'setup' ? <>
-          {!summary ? <button className={button} onClick={load}>Retry</button> : <>
+        {error && <div role="alert" className="rounded-lg bg-red-50 text-red-700 p-3">{t(error)}</div>}
+        {loading ? <p role="status">{t("Loading…")}</p> : phase === 'setup' ? <>
+          {!summary ? <button className={button} onClick={load}>{t("Retry")}</button> : <>
             <section className="rounded-xl bg-white dark:bg-gray-800 p-6 text-center">
-              <p>Cards due today</p><p className="text-5xl leading-normal font-bold">{summary.due}</p>
+              <p>{t("Cards due today")}</p><p className="text-5xl leading-normal font-bold">{summary.due}</p>
             </section>
-            <label className="flex items-center gap-3 justify-center">Daily review limit
-              <input aria-label="Daily review limit" type="number" min="1" max="200" value={limit} disabled={busy}
+            <label className="flex items-center gap-3 justify-center">{t("Daily review limit")}<input aria-label={t("Daily review limit")} type="number" min="1" max="200" value={limit} disabled={busy}
                 onChange={(event) => setLimit(Math.max(1, Math.min(200, Number(event.target.value) || 1)))}
                 className="w-24 rounded border p-2 bg-white dark:bg-gray-800" />
             </label>
-            <p className="text-center">You will review {allowance} cards. {summary.reviewed} already reviewed today. Daily limits reset at 00:00 UTC.</p>
+            <p className="text-center">{t("You will review")} {allowance} {t("cards.")} {summary.reviewed} {t("already reviewed today. Daily limits reset at 00:00 UTC.")}</p>
             <button className={button} disabled={busy || !allowance} onClick={start}>
-              {busy ? 'Starting…' : !summary.due ? 'No cards due' : !allowance ? 'Daily limit reached' : 'Start Review'}
+              {busy ? t("Starting…") : !summary.due ? t("No cards due") : !allowance ? t("Daily limit reached") : t("Start Review")}
             </button>
           </>}
         </> : phase === 'done' ? <section className="text-center flex flex-col gap-4 py-8">
-          <h2 className="text-2xl font-bold">Session complete!</h2>
-          <p>You completed {completed} cards.</p>
-          <p>{checkInSaved ? 'Daily check-in saved.' : 'Your ratings are saved. The daily check-in still needs to be saved.'}</p>
-          {!checkInSaved && <button className={button} disabled={busy} onClick={retryCheckIn}>Retry check-in</button>}
-          <button className={button} disabled={busy} onClick={onClose}>Done</button>
+          <h2 className="text-2xl font-bold">{t("Session complete!")}</h2>
+          <p>{t("You completed")} {completed} {t("cards.")}</p>
+          <p>{checkInSaved ? t("Daily check-in saved.") : t("Your ratings are saved. The daily check-in still needs to be saved.")}</p>
+          {!checkInSaved && <button className={button} disabled={busy} onClick={retryCheckIn}>{t("Retry check-in")}</button>}
+          <button className={button} disabled={busy} onClick={onClose}>{t("Done")}</button>
         </section> : <>
-          <p className="text-center">Completed: {completed} / {total} · {queue.length} remaining</p>
-          <section key={`${queue[0]?.id}-${flipped}`} aria-label={flipped ? 'Card answer' : 'Card question'} className="bg-white dark:bg-gray-800 rounded-xl shadow p-5 sm:p-8 min-h-64 max-h-[60vh] overflow-auto prose dark:prose-invert max-w-none">
+          <p className="text-center">{t("Completed:")} {completed} / {total} · {queue.length} {t("remaining")}</p>
+          <section key={`${queue[0]?.id}-${flipped}`} aria-label={flipped ? t("Card answer") : t("Card question")} className="bg-white dark:bg-gray-800 rounded-xl shadow p-5 sm:p-8 min-h-64 max-h-[60vh] overflow-auto prose dark:prose-invert max-w-none">
             <CardContent content={flipped ? queue[0]?.back : queue[0]?.front} />
           </section>
-          <button className={button} disabled={busy} onClick={() => setFlipped((value) => !value)}>{flipped ? 'Show question' : 'Reveal answer'}</button>
+          <button className={button} disabled={busy} onClick={() => setFlipped((value) => !value)}>{flipped ? t("Show question") : t("Reveal answer")}</button>
           {flipped && <div className="grid grid-cols-3 gap-2">
             {[['Forgotten', 'bg-red-600', 'Forgotten'], ['Unfamiliar', 'bg-amber-600', 'Unfamiliar'], ['Familiar', 'bg-green-600', 'Familiar']].map(([value, color, label]) =>
-              <button key={value} disabled={busy} className={`rounded-lg p-3 text-white ${color} disabled:opacity-40`} onClick={() => rate(value)}>{label}</button>)}
+              <button key={value} disabled={busy} className={`rounded-lg p-3 text-white ${color} disabled:opacity-40`} onClick={() => rate(value)}>{t(label)}</button>)}
           </div>}
-          <p className="text-sm text-gray-500">Forgotten and Unfamiliar cards return later in this session. Familiar cards are completed.</p>
+          <p className="text-sm text-gray-500">{t("Forgotten and Unfamiliar cards return later in this session. Familiar cards are completed.")}</p>
         </>}
       </div>
     </div>

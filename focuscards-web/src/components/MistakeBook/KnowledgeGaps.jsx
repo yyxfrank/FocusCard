@@ -1,3 +1,4 @@
+import { useTranslation } from "../../locale/languageContext.js";
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { imageCaptureTitle, localBoundary } from '../../lib/mistakeBook/records.js';
 import { errorCategories, recordTypes } from './classificationOptions.js';
@@ -18,6 +19,7 @@ function contextText(names, unassigned) {
 }
 
 function GapFilters({ catalog, draft, setDraft, showTag, onApply, onClear, disabled }) {
+  const { t } = useTranslation();
   const id = useId();
   const [error, setError] = useState('');
   const courses = catalog.courses.filter(item => !draft.year || item.year_id === draft.year);
@@ -51,65 +53,63 @@ function GapFilters({ catalog, draft, setDraft, showTag, onApply, onClear, disab
     });
   }
 
-  return <form onSubmit={apply} aria-label="Knowledge Gap filters" className="space-y-3">
+  return <form onSubmit={apply} aria-label={t("Knowledge Gap filters")} className="space-y-3">
     <div className="grid gap-2 sm:grid-cols-3">
-      <label className="sm:col-span-2">Search records
-        <input type="search" className={input} value={draft.text} maxLength={300}
+      <label className="sm:col-span-2">{t("Search records")}<input type="search" className={input} value={draft.text} maxLength={300}
           onChange={event => change('text', event.target.value)} />
       </label>
     </div>
     <details>
-      <summary className="cursor-pointer">Filters</summary>
+      <summary className="cursor-pointer">{t("Filters")}</summary>
       <div className="mt-2 grid gap-2 sm:grid-cols-3">
-        <label>Start date<input type="date" className={input} value={draft.start}
+        <label>{t("Start date")}<input type="date" className={input} value={draft.start}
           onChange={event => change('start', event.target.value)} /></label>
-        <label>End date<input type="date" className={input} value={draft.end}
+        <label>{t("End date")}<input type="date" className={input} value={draft.end}
           onChange={event => change('end', event.target.value)} /></label>
         <div>
-          <label htmlFor={`${id}-year`}>Academic Year</label>
+          <label htmlFor={`${id}-year`}>{t("Academic Year")}</label>
           <select id={`${id}-year`} className={input} value={draft.year}
             onChange={event => change('year', event.target.value)}>
-            <option value="">Any</option>
+            <option value="">{t("Any")}</option>
             {catalog.years.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
           </select>
         </div>
         <div>
-          <label htmlFor={`${id}-course`}>Course</label>
+          <label htmlFor={`${id}-course`}>{t("Course")}</label>
           <select id={`${id}-course`} className={input} value={draft.course}
             onChange={event => change('course', event.target.value)}>
-            <option value="">Any</option>
+            <option value="">{t("Any")}</option>
             {courses.map(item => <option key={item.id} value={item.id}>{item.year} / {item.name}</option>)}
           </select>
         </div>
         {showTag && <div>
-          <label htmlFor={`${id}-tag`}>Tag</label>
+          <label htmlFor={`${id}-tag`}>{t("Tag")}</label>
           <select id={`${id}-tag`} className={input} value={draft.tag}
             onChange={event => change('tag', event.target.value)}>
-            <option value="">Any</option>
+            <option value="">{t("Any")}</option>
             {catalog.tags.map(tag => <option key={tag} value={tag}>{tag}</option>)}
           </select>
         </div>}
         {selects.map(([name, label, options]) => <div key={name}>
-          <label htmlFor={`${id}-${name}`}>{label}</label>
+          <label htmlFor={`${id}-${name}`}>{t(label)}</label>
           <select id={`${id}-${name}`} className={input} value={draft[name]}
             onChange={event => change(name, event.target.value)}>
-            <option value="">Any</option>
-            {options.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            <option value="">{t("Any")}</option>
+            {options.map(item => <option key={item.id} value={item.id}>{t(item.name)}</option>)}
           </select>
         </div>)}
       </div>
     </details>
     <div className="flex gap-2">
-      <button type="submit" className={primary} disabled={disabled}>Search</button>
-      <button type="button" className={button} disabled={disabled} onClick={() => { setError(''); onClear(); }}>
-        Clear search
-      </button>
+      <button type="submit" className={primary} disabled={disabled}>{t("Search")}</button>
+      <button type="button" className={button} disabled={disabled} onClick={() => { setError(''); onClear(); }}>{t("Clear search")}</button>
     </div>
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert">{t(error)}</p>}
   </form>;
 }
 
 function GapOverview({ api, openGap }) {
+  const { t } = useTranslation();
   const [catalog, setCatalog] = useState(null);
   const [filters, setFilters] = useState({});
   const [draft, setDraft] = useState(emptyDraft);
@@ -143,57 +143,55 @@ function GapOverview({ api, openGap }) {
     return right.record_count - left.record_count || left.tag.localeCompare(right.tag);
   });
 
-  return <section aria-label="Knowledge Gaps" className={`mt-4 space-y-4 ${panel}`}>
+  return <section aria-label={t("Knowledge Gaps")} className={`mt-4 space-y-4 ${panel}`}>
     <header className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="font-semibold">Knowledge Gaps</h2>
-      <button type="button" className={button} disabled={loading} aria-label="Refresh Knowledge Gaps"
-        onClick={() => setVersion(value => value + 1)}>Refresh</button>
+      <h2 className="font-semibold">{t("Knowledge Gaps")}</h2>
+      <button type="button" className={button} disabled={loading} aria-label={t("Refresh Knowledge Gaps")}
+        onClick={() => setVersion(value => value + 1)}>{t("Refresh")}</button>
     </header>
-    {failure && <p role="alert">Couldn’t load Knowledge Gaps. <button type="button" className="underline"
-      onClick={() => setVersion(value => value + 1)}>Retry</button></p>}
-    {!catalog && loading && <p role="status">Loading Knowledge Gaps…</p>}
+    {failure && <p role="alert">{t("Couldn’t load Knowledge Gaps.")} <button type="button" className="underline"
+      onClick={() => setVersion(value => value + 1)}>{t("Retry")}</button></p>}
+    {!catalog && loading && <p role="status">{t("Loading Knowledge Gaps…")}</p>}
     {catalog && <>
       <GapFilters catalog={catalog} draft={draft} setDraft={setDraft} showTag disabled={loading}
         onApply={setFilters} onClear={() => { setDraft(emptyDraft); setFilters({}); }} />
       <div className="flex flex-wrap items-end gap-4">
-        <label>Sort by
-          <select className={`${input} min-w-40`} value={sort} onChange={event => setSort(event.target.value)}>
-            <option value="count">Highest record count</option>
-            <option value="recent">Most recently encountered</option>
-            <option value="alpha">Alphabetical</option>
+        <label>{t("Sort by")}<select className={`${input} min-w-40`} value={sort} onChange={event => setSort(event.target.value)}>
+            <option value="count">{t("Highest record count")}</option>
+            <option value="recent">{t("Most recently encountered")}</option>
+            <option value="alpha">{t("Alphabetical")}</option>
           </select>
         </label>
         <label className="flex items-center gap-2 py-2">
-          <input type="checkbox" checked={includeSingle} onChange={event => setIncludeSingle(event.target.checked)} />
-          Include single
-        </label>
+          <input type="checkbox" checked={includeSingle} onChange={event => setIncludeSingle(event.target.checked)} />{t("Include single")}</label>
       </div>
-      {loading && <p role="status">Updating Knowledge Gaps…</p>}
-      {!loading && sorted.length > 0 && <ul aria-label="Knowledge Gaps" className="divide-y divide-gray-200 dark:divide-gray-700">
+      {loading && <p role="status">{t("Updating Knowledge Gaps…")}</p>}
+      {!loading && sorted.length > 0 && <ul aria-label={t("Knowledge Gaps")} className="divide-y divide-gray-200 dark:divide-gray-700">
         {sorted.map(gap => <li key={gap.tag} className="space-y-1 py-2">
           <button type="button" className="text-left font-medium underline wrap-anywhere"
             onClick={() => openGap(gap.tag)}>{gap.tag}</button>
           <dl className="flex flex-wrap gap-x-5 gap-y-2">
-            <div><dt className="text-gray-600 dark:text-gray-300">Records</dt><dd className="font-medium">{gap.record_count}</dd></div>
-            <div><dt className="text-gray-600 dark:text-gray-300">Status</dt>
-              <dd className="font-medium">{gap.status === 'repeated' ? 'Repeated' : 'Single'}</dd></div>
-            <div><dt className="text-gray-600 dark:text-gray-300">Most recent</dt>
+            <div><dt className="text-gray-600 dark:text-gray-300">{t("Records")}</dt><dd className="font-medium">{gap.record_count}</dd></div>
+            <div><dt className="text-gray-600 dark:text-gray-300">{t("Status")}</dt>
+              <dd className="font-medium">{gap.status === 'repeated' ? t("Repeated") : t("Single")}</dd></div>
+            <div><dt className="text-gray-600 dark:text-gray-300">{t("Most recent")}</dt>
               <dd><time dateTime={gap.latest_captured_at}>{new Date(gap.latest_captured_at).toLocaleDateString()}</time></dd></div>
-            <div><dt className="text-gray-600 dark:text-gray-300">Academic Years</dt>
+            <div><dt className="text-gray-600 dark:text-gray-300">{t("Academic Years")}</dt>
               <dd>{contextText(gap.years, gap.has_unassigned_year)}</dd></div>
-            <div><dt className="text-gray-600 dark:text-gray-300">Courses</dt>
+            <div><dt className="text-gray-600 dark:text-gray-300">{t("Courses")}</dt>
               <dd>{contextText(gap.courses, gap.has_unassigned_course)}</dd></div>
           </dl>
         </li>)}
       </ul>}
       {!loading && sorted.length === 0 && <p>{includeSingle
-        ? 'No Knowledge Gaps match these filters.'
-        : 'No repeated Knowledge Gaps match these filters.'}</p>}
+        ? t("No Knowledge Gaps match these filters.")
+        : t("No repeated Knowledge Gaps match these filters.")}</p>}
     </>}
   </section>;
 }
 
 function GapDetail({ api, tag, openGap, openRecord }) {
+  const { t } = useTranslation();
   const [catalog, setCatalog] = useState(null);
   const [filters, setFilters] = useState({});
   const [draft, setDraft] = useState(emptyDraft);
@@ -245,21 +243,21 @@ function GapDetail({ api, tag, openGap, openRecord }) {
   const countLabel = `${page.count} ${page.count === 1 ? 'record' : 'records'} affected${
     page.count >= 2 ? ' · Repeated' : page.count === 1 ? ' · Single' : ''}`;
 
-  return <section aria-label="Knowledge Gaps" className={`mt-4 space-y-4 ${panel}`}>
+  return <section aria-label={t("Knowledge Gaps")} className={`mt-4 space-y-4 ${panel}`}>
     <header className="flex flex-wrap items-center justify-between gap-2">
-      <button type="button" className="underline" onClick={() => openGap(null)}>Back to Knowledge Gaps</button>
-      <button type="button" className={button} disabled={loading} aria-label="Refresh Knowledge Gap"
-        onClick={() => setVersion(value => value + 1)}>Refresh</button>
+      <button type="button" className="underline" onClick={() => openGap(null)}>{t("Back to Knowledge Gaps")}</button>
+      <button type="button" className={button} disabled={loading} aria-label={t("Refresh Knowledge Gap")}
+        onClick={() => setVersion(value => value + 1)}>{t("Refresh")}</button>
     </header>
     <h2 className="text-lg font-semibold wrap-anywhere">{tag}</h2>
-    {catalogFailure && <p role="alert">Couldn’t load Knowledge Gap filters. <button type="button" className="underline"
-      onClick={() => setVersion(value => value + 1)}>Retry</button></p>}
+    {catalogFailure && <p role="alert">{t("Couldn’t load Knowledge Gap filters.")} <button type="button" className="underline"
+      onClick={() => setVersion(value => value + 1)}>{t("Retry")}</button></p>}
     {catalog && <GapFilters catalog={catalog} draft={draft} setDraft={setDraft} showTag={false} disabled={loading}
       onApply={setFilters} onClear={() => { setDraft(emptyDraft); setFilters({}); }} />}
-    {failure ? <p role="alert">Couldn’t load Knowledge Gap records. <button type="button" className="underline"
-      onClick={() => void load(failure.cursor)}>Retry</button></p>
-      : <p role="status" aria-busy={loading}>{loading ? 'Loading Knowledge Gap records…' : countLabel}</p>}
-    {!!page.rows.length && <ul aria-label="Knowledge Gap records" className="space-y-2">
+    {failure ? <p role="alert">{t("Couldn’t load Knowledge Gap records.")} <button type="button" className="underline"
+      onClick={() => void load(failure.cursor)}>{t("Retry")}</button></p>
+      : <p role="status" aria-busy={loading}>{loading ? t("Loading Knowledge Gap records…") : t(countLabel)}</p>}
+    {!!page.rows.length && <ul aria-label={t("Knowledge Gap records")} className="space-y-2">
       {page.rows.map(record => {
         const title = record.question_source || record.captured_text || imageCaptureTitle(record);
         const workflow = workflowNames[record.workflow] ?? record.workflow;
@@ -267,41 +265,41 @@ function GapDetail({ api, tag, openGap, openRecord }) {
           <details>
             <summary className="cursor-pointer wrap-anywhere">
               <span className="font-medium">{title}</span>
-              {record.archived_at && ' · Archived'}
-              {' · '}{workflow}
+              {record.archived_at && t(" · Archived")}
+              {' · '}{t(workflow)}
               {' · '}{record.occurrences.length} {record.occurrences.length === 1 ? 'occurrence' : 'occurrences'}
             </summary>
             <div className="mt-2 space-y-2">
               <div className="flex flex-wrap gap-x-2 text-gray-600 dark:text-gray-300">
-                <time dateTime={record.captured_at}>Captured {new Date(record.captured_at).toLocaleDateString()}</time>
-                <span>Workflow · {workflow}</span>
-                <span>Academic Year · {record.year ?? 'Unassigned'}</span>
-                <span>Course · {record.course ?? 'Unassigned'}</span>
-                {record.archived_at && <span>Archived</span>}
+                <time dateTime={record.captured_at}>{t("Captured")} {new Date(record.captured_at).toLocaleDateString()}</time>
+                <span>{t("Workflow ·")} {t(workflow)}</span>
+                <span>{t("Academic Year ·")} {record.year ?? t("Unassigned")}</span>
+                <span>{t("Course ·")} {record.course ?? t("Unassigned")}</span>
+                {record.archived_at && <span>{t("Archived")}</span>}
               </div>
-              {record.tags?.length > 0 && <p>Tags · {record.tags.join(', ')}</p>}
+              {record.tags?.length > 0 && <p>{t("Tags ·")} {record.tags.join(', ')}</p>}
               {record.captured_text && <p className="whitespace-pre-wrap wrap-anywhere">{record.captured_text}</p>}
               {record.question_source && record.question_source !== record.captured_text
-                && <p className="whitespace-pre-wrap wrap-anywhere"><strong>Question source</strong> · {record.question_source}</p>}
-              {record.source_text && <p className="whitespace-pre-wrap wrap-anywhere"><strong>Source</strong> · {record.source_text}</p>}
-              <button type="button" className="underline" onClick={() => openRecord(record.id)}>Open original record</button>
-              {record.occurrences.length > 0 ? <ul aria-label="Record occurrences" className="space-y-2">
+                && <p className="whitespace-pre-wrap wrap-anywhere"><strong>{t("Question source")}</strong> · {record.question_source}</p>}
+              {record.source_text && <p className="whitespace-pre-wrap wrap-anywhere"><strong>{t("Source")}</strong> · {record.source_text}</p>}
+              <button type="button" className="underline" onClick={() => openRecord(record.id)}>{t("Open original record")}</button>
+              {record.occurrences.length > 0 ? <ul aria-label={t("Record occurrences")} className="space-y-2">
                 {record.occurrences.map(occurrence => <li key={occurrence.id}
                   className="space-y-2 rounded-md border border-gray-200 p-2 dark:border-gray-700">
                   <div className="flex flex-wrap items-center gap-2 text-gray-600 dark:text-gray-300">
-                    {occurrence.pattern_title && <span>Primary Pattern: {occurrence.pattern_title}</span>}
-                    {occurrence.matches_filter && <span className="rounded bg-blue-50 px-1.5 py-0.5 text-blue-700 dark:bg-gray-700 dark:text-gray-300">Matched filter</span>}
+                    {occurrence.pattern_title && <span>{t("Primary Pattern:")} {occurrence.pattern_title}</span>}
+                    {occurrence.matches_filter && <span className="rounded bg-blue-50 px-1.5 py-0.5 text-blue-700 dark:bg-gray-700 dark:text-gray-300">{t("Matched filter")}</span>}
                   </div>
                   <DiagnosisText item={occurrence} />
                 </li>)}
-              </ul> : <p>No occurrences yet.</p>}
+              </ul> : <p>{t("No occurrences yet.")}</p>}
             </div>
           </details>
         </li>;
       })}
     </ul>}
     {page.hasMore && <button type="button" className={button} disabled={loading}
-      onClick={() => void load(page.rows.at(-1))}>Load more records</button>}
+      onClick={() => void load(page.rows.at(-1))}>{t("Load more records")}</button>}
   </section>;
 }
 

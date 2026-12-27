@@ -1462,6 +1462,23 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     await db.exec(await readFile(new URL('202612260022_mistake_book_review_history.sql', migrations), 'utf8'));
     assert.deepEqual(await writerRights(), before);
   });
+
+  await t.test('evidence upgrade preserves historical text and attachment roles', async () => {
+    const record = randomUUID();
+    await as(alice);
+    await sql("select mb_create_record($1, 'Legacy question')", [record]);
+    await sql("select mb_save_record_draft($1, 1, null, null, 'Legacy solution')", [record]);
+    await db.exec('reset role');
+    const attachments = () => sql('select id, user_id, record_id, attachment_role, state from mb_files order by user_id, id');
+    const before = await attachments();
+    assert.ok(before.some(row => row.attachment_role === 'question'));
+    await db.exec(await readFile(new URL('202612270023_mistake_book_original_work.sql', migrations), 'utf8'));
+    assert.deepEqual(await attachments(), before);
+    assert.deepEqual(await sql('select original_work_md, corrected_solution_md from mb_records where id = $1', [record]),
+      [{ original_work_md: null, corrected_solution_md: 'Legacy solution' }]);
+    await as(null);
+    await assert.rejects(sql("select mb_review_evidence($1, 'answer')", [randomUUID()]), { code: '42501' });
+  });
 });
 
 test('attachment validation applies the image and PDF limits before upload', () => {

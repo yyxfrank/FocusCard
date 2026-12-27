@@ -11,9 +11,12 @@
 
 Before each task, read:
 
-1.  `docs/mistake-book-technical-design.md`
-2.  This `tasks.md`
-3.  `AGENTS.md` and relevant repository instructions
+1.  [Decision Log](docs/decisions-mistake-book.md) and
+    [Technical Design](docs/mistake-book-technical-design.md).
+2.  This `tasks.md`, including later accepted revisions to earlier tasks.
+3.  [S4_Specification.md](S4_Specification.md) for review policy. The user
+    confirmed in S4.0 that it takes precedence for Slice 4.
+4.  Applicable `AGENTS.md` files and repository instructions.
 
 Priority: confirmed product decisions (including the latest Decision Log
 entries) → approved Technical Design, updated to reflect those decisions
@@ -77,8 +80,8 @@ After every task, report:
 -   `READY` --- next task may start.
 -   `NOT STARTED` --- queued.
 -   `IN PROGRESS` --- currently being implemented.
--   `AWAITING USER VERIFICATION` --- implementation/checks complete;
-    user review and commit pending.
+-   `AWAITING USER VERIFICATION` --- implementation handed off. Record
+    any existing commit separately until the user confirms acceptance.
 -   `COMMIT CHECK REQUIRED` --- previously reported as implemented;
     verify its commit in Git before changing status.
 -   `BLOCKED` --- a real dependency or unresolved decision prevents safe
@@ -88,47 +91,33 @@ After every task, report:
 
 ## 3. Overall progress
 
-  -----------------------------------------------------------------------
-  Slice                   Outcome                 Status
-  ----------------------- ----------------------- -----------------------
-  1\. Core text workflow  Capture, Dashboard,     Done
-                          editing,                
-                          classification, archive 
-                          and search              
+**2026-12-27 · `main` at `4f7aed5`.** S4.2 is committed in `41424ed` and
+awaits manual acceptance. No task is `READY`. After the user confirms
+S4.2, mark it `DONE` and set S4.3 to `READY`. The next check is a real
+review cycle through delayed retention. The standalone evidence enhancement
+below also requires manual acceptance before Slice 5.
 
-  2\. Files and Course    Private files, image    Done
-  Library                 capture, PDFs and       
-                          source links            
+| Slice | Status | Current scope |
+| --- | --- | --- |
+| 1. Core text workflow | `DONE` | Home, capture, Inbox, editing, batch changes, archive and search |
+| 2. Files and Course Library | `DONE` | Private images and PDFs, source links, Academic Year and Course |
+| 3. Error Intelligence | `DONE` | Diagnosis, global Patterns, direct evidence, Knowledge Gaps and membership history |
+| 4. Review Engine | `IN PROGRESS` | S4.0–S4.1 accepted, S4.2 awaiting verification, S4.3 queued |
+| 5. External AI Exchange | `NOT STARTED` | Export, validation, comparison and atomic application. See the S5.1 contract question. |
+| 6. Integration and release | `NOT STARTED` | Hosted checks, personal acceptance, Flashcards compatibility and rollback |
 
-  3\. Error Intelligence  Occurrences, Patterns,  Done
-                          confirmed links and     
-                          evidence search         
+**Current Web setup.** Enable `VITE_MISTAKE_BOOK_ENABLED=true` and
+restart Vite or rebuild. The full workflow uses the ordered
+[Supabase migrations](supabase/migrations) through `202612270023`,
+configured private Storage and the `mistake-file-download` and
+`mistake-review` Edge Functions. Hosted deployment is tracked separately
+from code completion.
 
-  4\. Review Engine       Tasks, criteria,        In progress
-                          attempts, stages, due   
-                          queue and reassessment  
-
-  5\. External AI         Export, strict import,  Not started
-  Exchange                comparison and atomic   
-                          application             
-
-  6\. Integration and     Staging acceptance,     Not started
-  release                 compatibility,          
-                          accessibility and       
-                          rollback                
-  -----------------------------------------------------------------------
-
-### Previously implemented work
-
-  ------------------------------------------------------------------------------
-  Task                    Status                         Note
-  ----------------------- ------------------------------ -----------------------
-  S1.1 --- Database       `DONE`                         User verified.
-  Foundation                                             Commit `2946137`.
-
-  S1.2 --- Quick          `DONE`                         User verified.
-  Capture + Inbox                                        Commit `2946137`.
-  ------------------------------------------------------------------------------
+**Reading earlier tasks.** Verification results and setup notes below
+describe each task at handoff. Later changes include Academic Year and
+Course replacing Subject and Topic controls (S2.3.2), per-Occurrence
+categories and optional rules (S3.1), global Patterns only (S3.2), and
+the enabled **错题复习** action (S4.1).
 
 # Slice 1 --- Core text workflow
 
@@ -209,7 +198,7 @@ active review requires confirmation.
 **Home and Profile follow-up (D41).** Personal information stays visible
 above AI API, Mistake Profile and Flashcard Profile. Home has four
 actions. The review deck is independent of the editor draft. Mistake
-review remains disabled. No additional SQL is needed.
+review was disabled until S4.1. D41 required no additional SQL.
 
 **Local verification (2026-12-23).** Edge used local Vite and PGlite
 with simulated authentication and REST. No hosted database was tested.
@@ -247,7 +236,7 @@ AuthGate/account boundary and avoid an unnecessary router migration.
     an unambiguous meaning.
 -   Do not hard-code, fabricate or infer counts. Use owner-scoped
     queries and clear loading, empty and error states.
--   Limit Home to **错误记录**, **闪卡创建**, **错题复习** (disabled)
+-   Limit Home to **错误记录**, **闪卡创建**, **错题复习** (enabled in S4.1)
     and **闪卡复习**. Keep account statistics in Profile.
 -   Reuse existing flows; do not build duplicate capture/editor forms or
     merge the two data models.
@@ -291,11 +280,9 @@ the detail-fields migration is in `5fb6de9`.
 Detail. All Records shows active, published entries across workflows so
 drafts remain reachable after leaving Inbox. Save draft and Save
 classification use the existing revision-checked RPCs independently.
-Subject and topic creation uses the existing owned label tables. Conflict
-recovery offers explicit reload with a discard confirmation. Drafts
-remain available to copy before reloading. Finish remains disabled until
-confirmed occurrences can be added. This change uses the existing
-migrations.
+After a conflict, users can copy their drafts before confirming a reload.
+S2.3.2 replaced Subject and Topic controls with Academic Context.
+S3.1 enabled Finish once the record meets its diagnosis requirements.
 
 **Local verification.** `npm.cmd test` passed 79 tests.
 `npm.cmd --prefix focuscards-web run lint` and
@@ -346,10 +333,6 @@ assignment, AI diagnosis, image evidence and review tasks.
 Marked done at the user's direction. Web implementation is in `5fb6de9`;
 the organization and batch archive migrations are in `db941fd`.
 
-The user asked to proceed after applying the S1.4 migration. S1.4 Web
-code is committed in `43a57e9`. The staged S1.4 migration and test
-changes were preserved.
-
 **Implementation.** All Records and Archive use owner-scoped server
 search with exact totals and stable timestamp and ID cursors. Batch
 classification tracks up to 50 selected revisions and reports updated,
@@ -396,8 +379,7 @@ retrieve.
 -   Use stable cursor pagination and compute counts before paging.
     Return one summary per record and expand for details.
 -   Defer Pattern/Occurrence filters until Slice 3.
--   Do not assume archive pauses review; that remains a Slice 4 product
-    decision.
+-   See S4.1 for the schedule pause and restore behavior added later.
 
 **Accept:** batch changes affect only selected records; omitted fields
 remain unchanged; stale rows are surfaced; archive is reversible;
@@ -411,8 +393,8 @@ review scheduling.
 
 **Status: DONE**
 
-Marked done at the user's direction. The latest commit is `5fb6de9`.
-The two follow-up migrations listed below are present in the working tree.
+Marked done at the user's direction. The Slice 1 Web changes through
+`5fb6de9` and the two follow-up migrations in `db941fd` are committed.
 
 **Implementation.** Slice 1 integration and acceptance gate. No new
 feature code was required; the task verified the complete text workflow
@@ -632,8 +614,7 @@ Paste a screenshot into Quick Capture, save it, reopen it from Inbox and
 check the preview and download. Try a mixed capture with two images,
 interrupt one upload and resume it after reload with the original file.
 Check image roles, order and last-image protection. Staging migration and
-Storage behavior still need verification. The branch awaits the user's
-manual acceptance and commit.
+Storage behavior were outside the local checks.
 
 **Goal:** Make original image evidence a first-class part of mistake
 capture.
@@ -665,7 +646,8 @@ owner-only; switching accounts clears private previews.
 
 **Status: DONE**
 
-Committed in `dce1611` (`Add course library`).
+The Course Library schema is in `a6eb00d` and its commands and Web
+workflow are in `dce1611`.
 
 **Implementation.** Course Library manages academic years, courses,
 resource types and PDF documents with stable IDs. Folder deletion is
@@ -697,8 +679,7 @@ node --test --test-concurrency=1 --test-name-pattern '^(library PDF|record attac
 Create a hierarchy, upload and view a private PDF, then link it from two
 records with different page or question locators. Move or rename the
 document and confirm both citations still work. Hosted deployment and
-Storage behavior have not been verified. The changes await manual
-acceptance and a user commit.
+Storage behavior were outside the local checks.
 
 **Goal:** Make course materials reusable evidence, not duplicate
 attachments.
@@ -765,7 +746,7 @@ The document row is removed and quota is released after Storage confirms
 the PDF is absent. The focused file and download command
 `node --test tests/mistake-files.test.mjs tests/mistake-download.test.mjs`
 passed 25 tests. Both Course Library Edge tests, Web lint and Web build
-passed. The target database migration was not run.
+passed. The user subsequently applied migration `008`.
 
 **Local verification.** `node --test tests/mistake-files.test.mjs`
 passed 18 tests, including canonical link ownership, duplicate
@@ -877,8 +858,9 @@ node --test --test-concurrency=1 --test-name-pattern 'organize and recover|Archi
 
 **Status: DONE**
 
-Manually verify image capture, preview/download and PDF source linking.
-Run only tests for changed file/security logic, plus lint/build.
+The user confirmed Slice 2 acceptance in S2.3.2. The accepted workflow
+through `a90cf7e` includes image capture, preview/download and PDF source
+linking. S6.1 tracks the remaining environment-specific Storage checks.
 
 **Exit:** the main workflow works with no known Critical/High security
 or data-integrity issue; user verifies and commits before Slice 3.
@@ -887,13 +869,12 @@ or data-integrity issue; user verifies and commits before Slice 3.
 
 # Slice 3 --- Structured Error Intelligence
 
-**Outcome:** Users can create structured Error Occurrences, assign one
-primary Pattern to each confirmed occurrence, link Global and Domain
-Patterns explicitly, and search direct/linked evidence correctly.
+**Outcome:** Users can diagnose individual mistakes, assign a primary
+Pattern, search direct evidence and find tags shared by multiple records.
 
-**Slice exit criteria:** A2--A4, including distinct counts, no duplicate
-evidence, no recursive link traversal, and correct correction/void
-behaviour.
+**Slice exit criteria:** A2–A4 as revised by S2.3.2 and S3.2. Count
+distinct Occurrences for Pattern recurrence and distinct records for
+Knowledge Gaps. Preserve history when correcting a diagnosis or membership.
 
 ### S3.1 --- Structured diagnosis and confirmed occurrences
 
@@ -931,7 +912,7 @@ Apply these migrations in order.
 3. `202612260013_mistake_book_occurrence_categories.sql`
 4. `202612260014_mistake_book_optional_rules.sql`
 
-S3.2 covers Pattern relationships and recurrence display. S3.3 covers
+S3.2 covers direct evidence and recurrence display. S3.3 covers
 primary membership reassignment.
 
 **Local verification.** `node --test tests/mistake-database.test.mjs tests/mistake-files.test.mjs`
@@ -972,73 +953,44 @@ Error Occurrences.
     confirmation.
 -   Corrections/voids require reasons and history.
 
-**Accept:** drafts do not count; each confirmed occurrence has exactly
-one primary Pattern; reanalysis does not duplicate; separate errors in
-one record remain separate; foreign IDs/citations fail safely.
+**Accept:** drafts do not count toward recurrence. Each Occurrence gets
+one primary Pattern at confirmation. Reanalysis preserves identity.
+Errors in one record remain separate. Foreign IDs and citations fail safely.
 
 
-### S3.2 --- Patterns, confirmed links and evidence search
+### S3.2 --- Global Patterns, direct evidence and Knowledge Gaps
 
 **Status: DONE**
 
-Accepted by the user. Revision A (single global Pattern type, links removed) is committed in `cee31cf`. The original S3.2 migrations remain `202612260015_mistake_book_patterns.sql` and `202612260016_mistake_book_pattern_evidence.sql`; apply `202612260017_mistake_book_global_patterns.sql` after them. The original notes below describe the superseded Domain/link design.
+The user accepted Revision A (`cee31cf`). Apply
+`202612260015_mistake_book_patterns.sql` and
+`202612260016_mistake_book_pattern_evidence.sql` from `0094939` before
+`202612260017_mistake_book_global_patterns.sql`. Migration 017 removes
+Pattern scopes, Domain-specific fields, the link table and link commands.
 
-**Implementation.** The Patterns tab supports creating, editing, retiring
-and restoring Global and Domain Patterns. Existing Patterns become Global.
-Domain Patterns use the owner's Subject and optional Topic independently
-of Course. A Global Pattern can confirm or remove links to Domain
-Patterns. Retiring a Pattern keeps its evidence and existing links
-available and blocks new assignments.
+**Patterns.** Create, edit, retire or restore a Pattern across courses.
+One confirmed direct Occurrence makes it Provisional and two or more
+make it Recurring. Voided Occurrences and voided memberships do not
+count. Retiring a Pattern preserves its evidence.
 
-Open a Pattern or choose **Search related mistakes** from All Records.
-Search by Pattern and **Mistake source**, then combine date, course,
-category, kind, tags and text. The result summary groups matching
-mistake instances under each original record, including
-archived records. Direct and linked totals are separate and stay visible
-while filters are applied. Recurrence uses only live direct confirmations.
-The search follows one link and pages distinct occurrence IDs.
+**Search related mistakes.** Open a Pattern or search across Patterns
+from All Records. Filter by date, Academic Year, Course, error category,
+record type, tags or text. Results show total and matching direct
+Occurrences, group them by original record and include archived records.
+Opening a result shows the diagnosis and primary Pattern.
 
-Apply `202612260015_mistake_book_patterns.sql`, then
-`202612260016_mistake_book_pattern_evidence.sql`.
+**Knowledge Gaps.** Commit `d473368` adds
+`202612260018_mistake_book_knowledge_gaps.sql` and the Knowledge Gaps
+tab. Each normalized tag counts once per eligible published record.
+Archived records and captures without a diagnosis qualify. Records
+whose Occurrences are all voided are excluded. The default view shows
+tags on at least two records. **Include single** also shows tags on one
+record. Filter or sort the list and open a tag to inspect its records.
 
-**Local verification.** `npm test` passed 113 tests. The database test
-exercised tied-date pagination, multiple occurrences from one record,
-separate counts, one-hop links, retirement and account isolation.
-The Edge Patterns test passed at 414 pixels. Web lint, build and
-`git diff --check` passed. Hosted migrations and user acceptance are pending.
-
-**User verification.** In Mistake Book → Patterns, create a Global and a
-Domain Pattern, confirm a link, and compare **Direct mistakes** and
-**Related-pattern mistakes**.
-Expand a matched record to inspect its diagnosis, then remove the link
-and check that the evidence remains in the Domain Pattern.
-
-**Goal:** Make recurring and cross-disciplinary errors visible without
-merging independent knowledge.
-
--   Implement Global and Domain-specific Pattern
-    creation/edit/detail/retirement.
--   Domain Pattern requires a subject; Global Pattern does not.
--   Derive recurrence only from distinct confirmed non-voided direct
-    occurrences: one = Provisional; two or more = Recurring.
--   Implement explicit user-confirmed Global → Domain links only. No
-    automatic links, merge or recursive traversal.
--   Show **Direct mistakes** and **Related-pattern mistakes** counts
-    separately.
--   Implement owner-scoped evidence/search queries. Follow direct links
-    only; deduplicate occurrence IDs before counts, ordering, pagination
-    and joins.
--   Show original record, primary Pattern, domain, course, date,
-    evidence and accepted diagnosis.
--   Support **Mistake source** and date, course, category, kind, tag and
-    text filters. One record summary may expand to multiple mistake
-    instances.
-
-**Accept:** direct and linked counts remain separate; the same
-occurrence is never double-counted; linked evidence does not create
-recurrence; removing a link hides linked evidence but does not delete or
-reassign it; basic filters return only matching evidence.
-
+**Verification.** The original 113-test run covered the earlier link
+model. For the current behavior see `tests/browser/mistake-patterns.mjs`
+and `tests/browser/mistake-knowledge-gaps.mjs`. S3.3 records the later
+regression results.
 
 ### S3.3 --- Membership correction and Slice 3 acceptance gate
 
@@ -1046,48 +998,35 @@ reassign it; basic filters return only matching evidence.
 
 The user confirmed manual verification. The implementation is committed in `47073c0`.
 
-**Implementation.** Explicit Pattern membership correction is implemented without requiring a reason. `mb_reassign_occurrence_pattern` moves a confirmed, non-voided mistake instance to another active owned Pattern; `mb_void_occurrence_pattern` voids only the Pattern membership while keeping the occurrence, diagnosis, confirmation state and occurrence history intact. Reassignment from a voided membership is also supported. `mb_occurrences.membership_voided_at` marks inactive memberships and `mb_pattern_membership_history` records action, previous Pattern, new Pattern and timestamp. Pattern direct counts, recurrence, Pattern evidence and Knowledge Gap assigned-Pattern display exclude voided memberships; `mb_record_diagnosis` returns `membership_history`.
+**Implementation.** Apply `202612260019_mistake_book_pattern_membership.sql`
+after migration 018, then `202612260020_mistake_book_reassign_new_pattern.sql`.
+Record Detail offers three actions without requiring a reason.
 
-Record Detail's Mistake instances section now offers **Reassign Pattern** (active non-retired Patterns; current active Pattern excluded), **Void Pattern membership** with confirmation, and Pattern membership history. Voided memberships display as **Primary Pattern: Unassigned (membership voided; previously ...)**. Apply `202612260019_mistake_book_pattern_membership.sql` after `202612260018_mistake_book_knowledge_gaps.sql`, then `202612260020_mistake_book_reassign_new_pattern.sql` after `202612260019`. Reassign Pattern also offers **Create new Pattern**, which atomically creates a Pattern from the entered title and assigns it to the occurrence via `mb_create_and_reassign_occurrence_pattern`.
+- **Reassign Pattern** moves a confirmed, non-voided Occurrence to another
+  active Pattern via `mb_reassign_occurrence_pattern`.
+- **Create new Pattern** creates and assigns a Pattern in one transaction
+  via `mb_create_and_reassign_occurrence_pattern`.
+- **Void Pattern membership** calls `mb_void_occurrence_pattern` and sets
+  `membership_voided_at`. The Occurrence remains confirmed and can be
+  reassigned. Its diagnosis and history remain available.
+
+`mb_pattern_membership_history` records the action, previous and new
+Patterns and timestamp. `mb_record_diagnosis` returns `membership_history`.
+Voided memberships contribute no direct evidence or recurrence and show
+no assigned Pattern in Knowledge Gaps.
 
 **Local verification.** `node --test tests/mistake-files.test.mjs` passed 26 tests, including reassignment, membership void, idempotent void, history, excluded counts/evidence, validation, owner isolation and preserved occurrence data. `tests/browser/mistake-patterns.mjs` passed 2 tests; structured diagnosis and Knowledge Gaps browser regressions passed. Web lint, build and `git diff --check` passed.
 
-**User verification.** Open a finished record with a confirmed mistake instance. Use **Reassign Pattern** to move it to another active Pattern, confirming the Pattern counts and recurrence update. Use **Void Pattern membership**, confirm the dialog, and check that the occurrence, diagnosis and Correct/Void actions remain while Pattern counts and evidence exclude it. Expand **Pattern membership history** to inspect recorded changes. Reassign a voided membership to restore an active Pattern.
+**User verification.** Reassign a confirmed mistake in a finished record
+and check both Patterns' counts. Void the membership and confirm the
+diagnosis and Correct/Void actions remain available. Inspect **Pattern
+membership history**, then reassign the mistake to restore membership.
 
-**Implementation.**
-
-Implement explicit Pattern membership reassignment and void operations.
-
-- Allow the user to reassign a confirmed Occurrence from its current primary Pattern to another existing Pattern.
-- Allow the user to void an incorrect Pattern membership without deleting the Occurrence itself.
-- Do not require a reason or additional explanation for either operation. Use a simple confirmation step where appropriate.
-- Preserve a minimal membership change history, recording the operation type, previous Pattern, new Pattern (if applicable), and timestamp.
-- Preserve the Occurrence's identity, diagnosis and existing learning history.
-- Recompute affected direct counts, recurrence and target eligibility after membership changes. Ensure displayed statistics reflect the current valid memberships.
-- Ensure voided memberships are excluded from active Pattern counts and recurrence calculations.
-- Relationship edits affect evidence visibility only. They must not implicitly change Occurrence membership or learning progress.
-- Do not resolve the open historical-discovery-after-mastery policy without Slice 4 confirmation.
-
-**Verification.**
-
-- Manually verify reassignment from one Pattern to another.
-- Manually verify membership void and confirm that the Occurrence itself remains intact.
-- Check that membership history correctly records each operation.
-- Verify affected Pattern direct counts and recurrence after reassignment and void.
-- Verify that existing learning history and progress are preserved.
-- Run only affected logic tests, plus lint, build and `git diff --check`.
-
-**Acceptance criteria.**
-
-- Membership can be reassigned or voided without mandatory reason input.
-- Each active confirmed Occurrence has exactly one primary Pattern.
-- Voided memberships do not contribute to active Pattern statistics.
-- Historical membership changes remain traceable.
-- Pattern counts, recurrence and target eligibility remain consistent after changes.
-- Existing Occurrence data and learning progress are not unintentionally lost.
-- No unrelated Slice 4 policy or functionality is introduced.
-
-**User acceptance.** The user manually verifies the correction/void workflows and resulting Pattern statistics, then commits the changes before proceeding to Slice 4.
+**Accept:** Each active membership identifies one primary Pattern.
+Reassignment updates both Patterns' counts and review eligibility.
+Voiding only the membership leaves the Occurrence eligible for Subject
+Review if its record and course qualify. Neither action transfers review
+progress or triggers post-retention reassessment (S4.2).
 
 ------------------------------------------------------------------------
 
@@ -1103,24 +1042,21 @@ idempotency and no cross-Pattern progress leakage.
 
 **Status: DONE**
 
-The user confirmed that `S4_Specification.md` governs all conflicts.
-Use separate Pattern and Subject queues, the Flashcards SRS calculation
-and reassessment that preserves mastery, SRS parameters and prior history.
+The user confirmed the [review specification](S4_Specification.md)
+committed in `6571e61`. Pattern and Subject Review have independent
+queues and schedules. Mastery belongs to Patterns only.
 
-**Engine inspection.** `calculateNextReview` matches the specification's
-rating multipliers, rounds intervals and enforces a one-day minimum. The
-engine has no interval ceiling. Its `nextReview` uses local calendar
-arithmetic, while Technical Design §5 calls for elapsed time in UTC.
-`evaluateSessionAction` matches the requested retry behavior.
+**Scheduling.** The [review handler](supabase/functions/mistake-review/handler.mjs)
+uses [calculateNextReview](focuscards-web/src/utils/srsEngine.js) for
+the first scheduled rating. It uses the calculated interval and ease.
+`mb_submit_review_rating` computes the due timestamp from the database
+clock in elapsed 24-hour days. There is no fixed retention delay or
+interval ceiling. The Web client uses `evaluateSessionAction` for retries.
 
-**Schema proposal.** Add one owner-scoped review-target table with separate
-unique Pattern and Occurrence references and a check requiring exactly one
-reference per row. Store interval, ease, due time, and pause state per target;
-store mastery and application time for Pattern targets only. Use a separate
-attempt log to distinguish formal first ratings, session retries and early
-practice. Existing Occurrence observation times can distinguish historical
-discoveries from later mistakes. Add nullable `exam_date` to the existing
-Course table.
+**Persistence.** Migration 021 stores independent Pattern and Occurrence
+schedules in `mb_review_targets`, ratings in `mb_review_attempts` and an
+optional `exam_date` on Courses. Migration 022 adds material snapshots
+and `mb_review_reassessments`.
 
 ### S4.1 --- Complete manual review workflow
 
@@ -1134,8 +1070,10 @@ including provisional ones. Subject review selects Academic Year and Course
 and schedules each eligible Occurrence independently. The first rating is
 saved with the shared Flashcards calculation. Later attempts and early
 practice are recorded separately. Pattern Mastery requires learner evidence,
-with a new transfer question for application and due retention. Archive and
-restore preserve each target's remaining time. Course exam date is optional.
+with a new transfer question for application and due retention. Archiving
+a record pauses its Occurrences. Retiring a Pattern pauses that Pattern.
+Restoring either resumes the remaining time, including zero for an
+already-due target. Course exam date is optional.
 
 **Setup for manual verification.** Apply
 `202612260021_mistake_book_review.sql` after `202612260020`, then deploy
@@ -1180,28 +1118,43 @@ scheduled progression.
 
 **Accept:** both queues show eligible targets; first ratings persist after
 leaving; retries and early practice preserve schedules; mastery requires
-appropriate evidence; linked evidence has no effect on progress.
+appropriate evidence. Displaying an example leaves its schedule unchanged.
 
 
 ### S4.2 --- Atomic attempts, history and reassessment
 
 **Status: AWAITING USER VERIFICATION**
 
-**Implementation.** Pattern Detail and each confirmed mistake instance
-show their own review history. New attempts retain the reviewed material,
-submitted answer, evidence and SRS values at the time of review. Attempts
-from S4.1 retain their existing answers and schedules. Confirmation records
-the mistake's observation time. A direct mistake occurring after the
-Pattern reached Retained creates one reassessment event and makes the
-existing target due while preserving mastery, ease and interval. An earlier
-observation or a membership correction preserves the existing schedule.
+**Commit verified on 2026-12-27.** [Review history](focuscards-web/src/components/MistakeBook/ReviewHistory.jsx),
+[migration 022](supabase/migrations/202612260022_mistake_book_review_history.sql)
+and regression tests are in `41424ed`. Manual acceptance is still
+unconfirmed.
 
-**Setup for manual verification.** Apply
-`202612260022_mistake_book_review_history.sql` after `202612260021`.
-Open **Review history** on a Pattern and on a confirmed mistake instance.
-For a retained Pattern, confirm an older mistake with its actual observation
-time, then confirm a genuinely new mistake. Check the new reassessment entry,
-the Pattern's due review and the new Occurrence's independent Subject Review.
+**Implementation.** Pattern Detail and confirmed mistake instances show
+separate histories with 20 entries per page. New attempts retain the
+question, diagnosis, source locators, image names and roles, answer,
+evidence and before/after SRS values. Snapshots do not copy file bytes.
+S4.1 attempts retain answers and schedules without backfilled material.
+
+A newly confirmed direct mistake observed strictly after the latest
+transition to Retained makes that Pattern due immediately. Each qualifying
+Occurrence creates one reassessment event. The existing target retains
+its mastery, interval, ease, application time and history. An observation
+at or before retention, a diagnosis correction or a membership change
+leaves the schedule unchanged.
+
+**Manual verification.** Check that the target environment has migration
+022 after 021 and the S4.1 `mistake-review` function. On a retained
+Pattern, open **Review history** and compare it with the history of one
+of its confirmed mistakes.
+
+- [ ] Confirm a historical mistake using its actual observation time.
+      Check that the Pattern's next review and mastery stay unchanged.
+- [ ] Confirm a new post-retention mistake in a course. Check for one
+      **Reassessment requested** entry, **Reassessment pending**, one due
+      Pattern and an independent Subject Review item.
+- [ ] Open the causing record from history. Verify that earlier answers
+      and schedules remain intact and unrelated targets are unchanged.
 
 **Migration fix.** The initial hosted push failed with SQLSTATE 42501 when
 replacing `mb_private.write_occurrence`. Migration 022 now temporarily
@@ -1221,8 +1174,8 @@ submissions. `node --test focuscards-web/src/utils/srsEngine.test.js` passed
 21 tests. `npm.cmd --prefix focuscards-web run lint`,
 `npm.cmd --prefix focuscards-web run build`, and `git diff --check` passed.
 Build reported the existing chunk size warning and an asset timing notice.
-Hosted migration and concurrent hosted submissions remain unverified.
-S4.3 has not started.
+The corrected hosted migration and simultaneous hosted submissions
+remain unverified.
 
 ```powershell
 $env:NODE_PATH="$env:USERPROFILE/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules"
@@ -1249,13 +1202,63 @@ reassessment is recorded against the correct target.
 
 **Status: NOT STARTED**
 
-Manually complete one review cycle through delayed retention. Run
-tests for changed scheduling/submission logic, plus lint/build.
+**Prerequisite.** Wait for user confirmation of S4.2 acceptance. The local
+[review tests](tests/browser/mistake-review.mjs) advance due dates in
+PGlite. Real elapsed retention still needs manual verification.
 
-**Exit:** no known premature progression or cross-Pattern leakage; user
-verifies and commits before Slice 5.
+**Manual acceptance (A5–A6).**
+
+- [ ] Start **Pattern Review** for a new Provisional Pattern. Explain the
+      cause, trigger and check. Confirm the criterion, supply evidence
+      and rate Familiar. Verify Diagnosed → Understood.
+- [ ] At the next scheduled review, use a new question, source, expected
+      answer and independent working. Confirm the evidence and rate
+      Familiar to reach Applied. Record the next due time. Early practice
+      must leave the due time and mastery unchanged.
+- [ ] At or after that due time, demonstrate the skill on a different
+      transfer question with a distinct source locator. Confirm the
+      evidence, rate Familiar and verify Retained. Inspect the three
+      scheduled attempts in **Review history**.
+- [ ] In **Subject Review**, choose the record's Academic Year and Course.
+      Rate one Occurrence Forgotten, then Familiar on retry. Check that
+      the first schedule persists and the Pattern and other Occurrences
+      keep their own progress.
+- [ ] Check S4.2's reassessment results and record any remaining hosted
+      verification gaps. Run focused tests for changed scheduling or
+      submission logic and lint/build if application code changes.
+
+**Exit:** Record observed due times and outcomes. Resolve premature
+progression or changes to unrelated targets. Obtain user verification
+and commit before advancing to Slice 5.
 
 ------------------------------------------------------------------------
+
+### Pre-Slice 5 --- Original Work and separate evidence attachments
+
+**Status: AWAITING USER VERIFICATION**
+
+Quick Capture and Record Detail support separate Original Question,
+Original Work and Correct Solution attachments. The last two sections can
+hold text, images or both. Migration `202612270023_mistake_book_original_work.sql`
+adds nullable `original_work_md` and the `solution` image role. Existing
+`question` and `attempt` images retain their meaning. Existing `context`
+images stay in Other evidence and are shown in review after reveal.
+Previously deleted text is unavailable.
+
+Apply migration 023 after 022, then serve the updated Web client. Open a
+record in each review mode and verify that Original Work starts collapsed
+and Correct Solution is first requested after **Reveal answer**. Verify
+two pasted evidence images can be saved in Quick Capture and that
+removing one in Record Detail leaves the other in place.
+
+Local verification passed 20 Edge browser checks and 56 database,
+private-file and SRS tests. Web lint, build and `git diff --check` passed.
+The build reported the existing large-chunk warning. Hosted migration
+and manual acceptance remain pending.
+
+Slice 5 requires acceptance of this enhancement and the replacement
+Slice 5 specification. The exchange tasks below retain their previous
+scope for reference.
 
 # Slice 5 --- External AI Export / Import
 
@@ -1264,18 +1267,26 @@ files; export a portable package; inspect external AI's JSON proposals;
 and apply only explicitly approved changes atomically. No provider API
 key is required.
 
-**Slice exit criteria:** A3 replay, A7 exchange and A8
-malicious/mismatched input tests. Pattern links are outbound read-only
-context.
+**Slice exit criteria:** A7 exchange and replay, A8 malicious or
+mismatched input, and preservation of the direct memberships in A3.
 
 ### S5.1 --- Export contract, selection and package
 
 **Status: NOT STARTED**
 
+**Open contract question.** Technical Design §7 requires outbound
+`patternLinks[]` and shows Global and Domain endpoints. S3.2 Revision A
+removed both the link table and Pattern scopes. Under §7's existing
+no-pairs rule, every export would contain `"patternLinks": []`. Omitting
+the field would require a contract change. Reconcile the obsolete Domain
+examples with the current model before finalizing v1 fixtures. Do not
+infer links from shared courses or tags. Inbound results must still
+reject `patternLinks` at any depth.
+
 -   Add checked-in closed JSON Schemas and typed fixtures for v1.
--   Outbound manifest may include `patternLinks[]` only when both
-    confirmed endpoints are already selected. Inbound result schema
-    excludes `patternLinks` entirely.
+-   Use current Academic Year and Course assignments, direct Pattern
+    memberships and per-Occurrence diagnoses. Check the §7 examples for
+    removed fields such as original reasoning before defining fixtures.
 -   Build explicit selection for records, Patterns, documents and files;
     start with no files selected.
 -   Show locators, included bytes, totals, missing files and privacy
@@ -1292,8 +1303,8 @@ context.
 
 **Accept:** one export package validates and can be inspected; selected
 file bytes match the originals; unselected records/files are excluded;
-only eligible confirmed links are included; credentials and signed URLs
-are absent.
+the manifest follows the confirmed S5.1 contract and contains no
+invented relationships, credentials or signed URLs.
 
 
 ### S5.2 --- Strict import validation and comparison UI
@@ -1360,8 +1371,11 @@ has a backup.
 
 **Status: NOT STARTED**
 
--   Apply migrations in order to the intended environment. Take a
-    database backup before destructive or data-transforming migrations.
+-   Check the target migration history against the repository, including
+    the corrected migration 022. Verify the deployed `mistake-review` and
+    `mistake-file-download` functions with the Web client.
+-   Apply pending migrations in order. Take a database backup
+    before destructive or data-transforming migrations.
 -   Confirm existing Flashcards data remains accessible after migration.
 -   Verify the key Supabase boundaries: private bucket, owner-scoped
     file access, signed-out denial and no service-role key in the client.
@@ -1401,11 +1415,11 @@ prepared for public release.
 
 **Status: NOT STARTED**
 
-Enable the workspace when the core manual checks pass; a staged cohort
-or monitoring programme is unnecessary for a personal project. Keep a
-simple way to disable the feature if a serious defect appears. Do not
-delete Mistake Book data when disabling it, and do not use destructive
-down migrations after real learning history exists.
+Use the existing `VITE_MISTAKE_BOOK_ENABLED=true` flag after the core
+manual checks pass. To disable the workspace, unset the flag or set it
+to `false`, then rebuild and redeploy the Web client. Verify that sign-in
+opens Flashcards and the existing cards remain accessible. Preserve
+Mistake Book data and learning history. Avoid destructive down migrations.
 
 **Exit:** the user confirms the main workflow works and existing
 Flashcards remain available.
@@ -1438,21 +1452,23 @@ test setup solely to satisfy the checklist.
 Use one user-approved commit per task. Codex must not commit
 automatically.
 
-Examples: - `feat(mistake-book): add text capture workflow` -
-`feat(mistake-book): add record organisation and search` -
-`feat(mistake-book): add private image evidence` -
-`feat(mistake-book): add course library` -
-`feat(mistake-book): add structured patterns` -
-`feat(mistake-book): add review workflow` -
-`feat(mistake-book): add AI exchange`
+Examples
+
+- `feat(mistake-book): add text capture workflow`
+- `feat(mistake-book): add record organisation and search`
+- `feat(mistake-book): add private image evidence`
+- `feat(mistake-book): add course library`
+- `feat(mistake-book): add structured patterns`
+- `feat(mistake-book): add review workflow`
+- `feat(mistake-book): add AI exchange`
 
 Adapt to the actual scope. Never claim a task is committed unless the
 commit exists.
 
 ## 6. Start/continue prompt for Codex
 
-> Read `tasks.md`, the approved Technical Design, the Decision Log and
-> `AGENTS.md`. Check Git status and find the first task marked `READY`.
+> Read the sources in Section 1, including `S4_Specification.md` for
+> review work. Check Git status and find the first task marked `READY`.
 >
 > If a previous task is `AWAITING USER VERIFICATION`, stop unless I
 > explicitly confirm that I have verified and committed it. If it is

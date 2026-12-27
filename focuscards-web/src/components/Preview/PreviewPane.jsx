@@ -1,3 +1,4 @@
+import { useTranslation } from "../../locale/languageContext.js";
 /**
  * FocusCards Web — PreviewPane
  *
@@ -53,10 +54,11 @@ export function CardContent({ content = '' }) {
 // ── Section sub-component ──────────────────────────────────────────
 
 function PreviewSection({ label, content, emptyLabel }) {
+  const { t } = useTranslation();
   return (
     <section className="flex flex-col flex-1 overflow-hidden">
       <h2 className="text-xs font-semibold uppercase tracking-wider text-gray-400 dark:text-gray-500 px-4 pt-3 pb-1.5 border-b border-gray-100 dark:border-gray-800">
-        {label}
+        {t(label)}
       </h2>
       <div className="flex-1 overflow-y-auto px-4 py-3 text-gray-800 dark:text-gray-200 leading-relaxed prose prose-sm dark:prose-invert max-w-none">
         {content ? (
@@ -85,13 +87,14 @@ function PreviewSection({ label, content, emptyLabel }) {
  * @param {string} props.back   — Back-side markdown/LaTeX content.
  */
 export default function PreviewPane({ front = '', back = '' }) {
+  const { t } = useTranslation();
   return (
     <div className="flex flex-col h-full">
-      <PreviewSection label="Front" content={front} emptyLabel="Type something in the editor…" />
+      <PreviewSection label={t("Front")} content={front} emptyLabel="Type something in the editor…" />
 
       <div className="border-t border-gray-200 dark:border-gray-700" />
 
-      <PreviewSection label="Back" content={back} emptyLabel="Back-side content will appear here…" />
+      <PreviewSection label={t("Back")} content={back} emptyLabel="Back-side content will appear here…" />
     </div>
   );
 }

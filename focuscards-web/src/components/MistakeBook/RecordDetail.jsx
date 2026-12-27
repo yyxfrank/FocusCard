@@ -1,3 +1,4 @@
+import { useTranslation } from "../../locale/languageContext.js";
 import { useCallback, useEffect, useRef, useState } from 'react';
 import WorkspaceLayout from '../WorkspaceLayout.jsx';
 import { imageCaptureTitle } from '../../lib/mistakeBook/records.js';
@@ -10,7 +11,8 @@ import Occurrences from './Occurrences.jsx';
 const contentFields = [
   ['question_source', 'Question source', 'e.g. Structure EP1 · Q3'],
   ['question_md', 'Question description', 'Describe the original question, given conditions and what you were asked to find...'],
-  ['corrected_solution_md', 'Corrected solution', 'Describe the correct approach, key equations, reasoning and final answer...'],
+  ['original_work_md', 'Original Work', 'Your original answer, reasoning or working. Paste screenshots directly here.'],
+  ['corrected_solution_md', 'Correct Solution', 'Correct answer or solution. Paste screenshots directly here.'],
 ];
 const contentOf = record => Object.fromEntries(contentFields.map(([key]) => [key, record[key] ?? '']));
 const classificationOf = record => ({
@@ -23,10 +25,11 @@ const primary = 'rounded-md bg-blue-600 text-white px-4 py-2 disabled:opacity-50
 const control = 'block w-full mt-1 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900';
 
 function DraftField({ field, value, readOnly, onChange }) {
+  const { t } = useTranslation();
   const [key, label, placeholder] = field;
-  const props = { id: `record-${key}`, value, placeholder, readOnly, onChange, dir: 'auto' };
+  const props = { id: `record-${key}`, value, placeholder: t(placeholder), readOnly, onChange, dir: 'auto' };
   return <div>
-    <label htmlFor={props.id}>{label}</label>
+    <label htmlFor={props.id}>{t(label)}</label>
     {key === 'question_source'
       ? <input {...props} type="text" className={`${control} px-2 py-1.5`} />
       : <textarea {...props} rows={2} className={`${control} min-h-16 p-2 resize-y`} />}
@@ -34,14 +37,16 @@ function DraftField({ field, value, readOnly, onChange }) {
 }
 
 function Feedback({ value }) {
+  const { t } = useTranslation();
   if (!value) return null;
   return <p role={value.error ? 'alert' : 'status'}
     className={`mt-3 text-sm ${value.error ? 'text-red-700 dark:text-red-300' : 'text-green-700 dark:text-green-300'}`}>
-    {value.message}
+    {t(value.message)}
   </p>;
 }
 
 export default function RecordDetail({ api, id, userId, navigation, captureWarning, listTitle, onBack, openLibrary, openPattern }) {
+  const { t } = useTranslation();
   const [record, setRecord] = useState(null);
   const [content, setContent] = useState(null);
   const [classification, setClassification] = useState({});
@@ -52,6 +57,7 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [occurrenceDirty, setOccurrenceDirty] = useState(false);
   const [feedback, setFeedback] = useState(null);
+  const [attachmentVersion, setAttachmentVersion] = useState(0);
   const request = useRef(null);
   const attachmentRefresh = useRef(null);
   const conflictHeading = useRef(null);
@@ -184,6 +190,7 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
   }
 
   async function refreshAttachmentRevision() {
+    setAttachmentVersion(value => value + 1);
     attachmentRefresh.current?.abort();
     const controller = new AbortController();
     attachmentRefresh.current = controller;
@@ -203,38 +210,33 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
     ? 'Discard the unsaved capture and record changes and leave Mistake Book?'
     : dirty ? discardMessage : captureWarning;
 
-  return <WorkspaceLayout navigation={navigation} busy={writing} bookPage="Record Detail" leaveMessage={leaveMessage}>
+  return <WorkspaceLayout navigation={navigation} busy={writing} bookPage={t("Record Detail")} leaveMessage={leaveMessage}>
     <main className="h-full overflow-y-auto bg-gray-50 dark:bg-gray-900">
       <div className="mx-auto max-w-6xl px-4 sm:px-6 py-4 sm:py-5">
         <button type="button" className="underline underline-offset-4 text-sm disabled:opacity-50"
-          autoFocus disabled={writing} onClick={() => { if (!dirty || window.confirm(discardMessage)) onBack(); }}>
-          Back to {listTitle}
+          autoFocus disabled={writing} onClick={() => { if (!dirty || window.confirm(t(discardMessage))) onBack(); }}>{t("Back to {}", t(listTitle))}
         </button>
         <header className="my-3 flex flex-wrap items-center gap-3">
-          <h1 className="text-xl font-semibold">Record Detail</h1>
-          {record && <span className="rounded-md bg-blue-50 dark:bg-gray-800 px-2 py-1 text-xs capitalize">{record.archived_at ? 'Archived' : record.workflow}</span>}
+          <h1 className="text-xl font-semibold">{t("Record Detail")}</h1>
+          {record && <span className="rounded-md bg-blue-50 dark:bg-gray-800 px-2 py-1 text-xs capitalize">{record.archived_at ? t("Archived") : t(record.workflow)}</span>}
           {record && <button type="button" className="ml-auto text-sm underline disabled:opacity-50"
             onClick={changeArchive} disabled={busy || conflict}>
-            {record.archived_at ? 'Restore record' : 'Archive record'}
+            {record.archived_at ? t("Restore record") : t("Archive record")}
           </button>}
         </header>
 
         {(conflict || loadFailed) && <div className={`${panel} mb-4`}>
-          {conflict && <p ref={conflictHeading} tabIndex={-1} role="alert">
-            This record changed since you opened it. Your edits are still below. Copy any changes you want to keep, then reload the saved version.
-          </p>}
-          {loadFailed && <p role="alert">Couldn’t load the saved record. It may no longer be available.</p>}
+          {conflict && <p ref={conflictHeading} tabIndex={-1} role="alert">{t("This record changed since you opened it. Your edits are still below. Copy any changes you want to keep, then reload the saved version.")}</p>}
+          {loadFailed && <p role="alert">{t("Couldn’t load the saved record. It may no longer be available.")}</p>}
           <button type="button" className="mt-2 underline disabled:opacity-50" disabled={busy}
-            onClick={() => { if (!dirty || window.confirm(discardMessage)) void load(); }}>
-            Reload saved version
-          </button>
+            onClick={() => { if (!dirty || window.confirm(t(discardMessage))) void load(); }}>{t("Reload saved version")}</button>
         </div>}
 
-        {!record && !loadFailed && <p role="status">Loading record…</p>}
+        {!record && !loadFailed && <p role="status">{t("Loading record…")}</p>}
         {record && <div className="grid lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] items-start gap-4">
           <div className="min-w-0 space-y-3 text-sm">
             <section aria-labelledby="capture-evidence-title" className={panel}>
-              <h2 id="capture-evidence-title" className="font-semibold">Original capture</h2>
+              <h2 id="capture-evidence-title" className="font-semibold">{t("Original capture")}</h2>
               <time className="block text-xs mt-1 text-gray-600 dark:text-gray-400" dateTime={record.captured_at}>
                 {new Date(record.captured_at).toLocaleString()}
               </time>
@@ -251,10 +253,8 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
                 clearFeedback={() => setFeedback(previous => previous?.section === 'academic' ? null : previous)} />
               <Feedback value={feedback?.section === 'academic' ? feedback : null} />
             </section>
-            <Attachments key={`${userId}/${record.id}`} userId={userId} recordId={record.id}
-              imageOnly={record.captured_text === null} onChanged={refreshAttachmentRevision} />
             <details className={panel} onToggle={event => setSourcesOpen(event.currentTarget.open)}>
-              <summary className="cursor-pointer font-semibold">Linked Resources</summary>
+              <summary className="cursor-pointer font-semibold">{t("Linked Resources")}</summary>
               {sourcesOpen && <RecordSources userId={userId} record={record} disabled={busy || conflict} />}
             </details>
           </div>
@@ -263,13 +263,25 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
             <section className={panel}>
               <form onSubmit={event => { event.preventDefault(); void save('content'); }}>
                 <fieldset disabled={busy} className="space-y-3 min-w-0">
-                  <legend className="mb-3 font-semibold">Analysis draft</legend>
-                  {contentFields.map(field => {
-                    const [key] = field;
-                    return <DraftField key={key} field={field} value={content[key]} readOnly={conflict}
-                      onChange={event => setContent(previous => ({ ...previous, [key]: event.target.value }))} />;
-                  })}
-                  <button type="submit" className={primary} disabled={!contentDirty || conflict}>Save draft</button>
+                  <legend className="mb-3 font-semibold">{t("Evidence")}</legend>
+                  {[['question', 'Original Question', contentFields.slice(0, 2)],
+                    ['attempt', 'Original Work', [contentFields[2]]],
+                    ['solution', 'Correct Solution', [contentFields[3]]],
+                    ['context', 'Other evidence', []]].map(([role, heading, fields]) =>
+                    <div key={role}>
+                      {fields.length > 0 && <h2 className="mb-1 font-semibold">{t(heading)}</h2>}
+                      <Attachments userId={userId} recordId={record.id} role={role} version={attachmentVersion}
+                        imageOnly={record.captured_text === null} onChanged={refreshAttachmentRevision}>
+                        <div className="space-y-2">
+                          {fields.map(field => {
+                            const [key] = field;
+                            return <DraftField key={key} field={field} value={content[key]} readOnly={conflict}
+                              onChange={event => setContent(previous => ({ ...previous, [key]: event.target.value }))} />;
+                          })}
+                        </div>
+                      </Attachments>
+                    </div>)}
+                  <button type="submit" className={primary} disabled={!contentDirty || conflict}>{t("Save draft")}</button>
                 </fieldset>
               </form>
               <Feedback value={feedback?.section === 'content' ? feedback : null} />
@@ -277,7 +289,7 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
 
             <Occurrences key={`occurrences/${taxonomyVersion}`} api={api} userId={userId} record={record} className={panel}
               disabled={busy || conflict} save={saveOccurrence} finish={finishDiagnosis} onDirtyChange={setOccurrenceDirty}
-              openPattern={pattern => { if (!dirty || window.confirm(discardMessage)) openPattern(pattern); }}
+              openPattern={pattern => { if (!dirty || window.confirm(t(discardMessage))) openPattern(pattern); }}
               feedback={feedback?.section === 'diagnosis' ? feedback : null} />
           </div>
         </div>}

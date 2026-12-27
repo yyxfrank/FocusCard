@@ -86,11 +86,12 @@ export function createMistakeFilesApi(client, userId, {
 
   const finalize = (id, signal) => command('mb_finalize_file', id, signal);
   const finishDelete = (id, signal) => command('mb_finish_file_delete', id, signal);
-  function reserveAttachment(id, recordId, blob, signal) {
+  function reserveAttachment(id, recordId, blob, attachmentRole, signal) {
     const validation = validateAttachment(blob);
     if (validation) throw new Error(validation);
     return command('mb_reserve_record_attachment', id, signal, {
       p_record_id: recordId, p_original_filename: blob.name, p_media_type: blob.type, p_expected_bytes: blob.size,
+      ...(attachmentRole ? { p_attachment_role: attachmentRole } : {}),
     });
   }
 
@@ -162,10 +163,10 @@ export function createMistakeFilesApi(client, userId, {
       return blob;
     },
 
-    async upload({ id, purpose, blob, recordId, onPhase }, signal) {
+    async upload({ id, purpose, blob, recordId, attachmentRole, onPhase }, signal) {
       if (recordId && isImage(blob.type)) await validateImage(blob);
       onPhase?.('Reserving');
-      const file = recordId ? await reserveAttachment(id, recordId, blob, signal)
+      const file = recordId ? await reserveAttachment(id, recordId, blob, attachmentRole, signal)
         : await command('mb_reserve_file', id, signal, { p_purpose: purpose, p_media_type: blob.type, p_expected_bytes: blob.size });
       if (file.state !== 'pending') return file;
       onPhase?.('Checking upload');
