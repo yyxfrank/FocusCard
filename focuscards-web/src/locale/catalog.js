@@ -871,7 +871,7 @@ export const zh = {
   "Show more practice items": "显示更多练习项目",
   "Show Original Work": "查看原始作答",
   "Show question": "显示题目",
-  "Sign in to FocusCards": "登录亿卡通",
+  "Sign in to FocusCards": "登录忆卡通",
   "Sign out": "退出登录",
   "Single": "单次",
   "Some images still need attention. Retry the individual uploads below.": "部分图片需要处理。请在下方逐个重试。",
