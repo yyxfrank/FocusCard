@@ -119,6 +119,14 @@ export const en = {
 };
 
 export const zh = {
+  "Suggested Pattern": "建议的错误模式",
+  "Review suggested Pattern": "审阅建议的错误模式",
+  "Keep this suggestion for confirmation": "保留此建议，确认错因时再选择",
+  "No Pattern (optional)": "不指定错误模式（选填）",
+  "No Pattern assigned": "未指定错误模式",
+  "Assign Pattern": "指定错误模式",
+  "Assigned to {}": "已指定为 {}",
+  "This Pattern is already assigned.": "已指定这个错误模式。",
   "Flashcard AI": "闪卡 AI",
   "Mistake Book AI": "错题本 AI",
   "Use Flashcard AI settings": "使用上方闪卡配置",

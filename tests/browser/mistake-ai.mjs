@@ -21,6 +21,7 @@ test('Mistake Book tests OpenAI, reviews a multimodal draft, and saves only appr
     }
     const answer = checking ? { ok: true } : {
       version: 1, summary: 'The signs need checking.', evidence_status: 'inferred',
+      pattern_title: 'Inconsistent reference axis',
       evidence_refs: ['question.capture', 'solution.text'], limitations: [], missing_information: ['Original Work'],
       knowledge_gaps: [], fields: { wrong_step: 'Used the positive sign', evidence: 'Correct solution points left',
         category: 'execution_error', cause: 'Reference axis may have changed', correction: 'Use the negative sign',
@@ -68,6 +69,7 @@ test('Mistake Book tests OpenAI, reviews a multimodal draft, and saves only appr
   });
   await button(page, 'Analyze with AI').click();
   await page.getByText('The signs need checking.').waitFor();
+  await page.getByText('Suggested Pattern · Inconsistent reference axis').waitFor();
   await button(page, 'Discard AI Draft').click();
   assert.equal((await db.query('select id from mb_occurrences')).rows.length, 0);
   await button(page, 'Analyze with AI').click();
@@ -75,12 +77,17 @@ test('Mistake Book tests OpenAI, reviews a multimodal draft, and saves only appr
   const cause = page.getByLabel('Cause', { exact: true });
   await cause.fill('Edited: verify the reference axis.');
   await cause.locator('xpath=..').getByLabel('Accept this change').check();
+  await page.getByLabel('Keep this suggestion for confirmation').check();
   await button(page, 'Save approved diagnosis').click();
   await page.getByText('Approved AI diagnosis saved.').waitFor();
   const { rows } = await db.query('select cause, category, pattern_id, confirmed_at from mb_occurrences');
   assert.deepEqual(rows, [{ cause: 'Edited: verify the reference axis.', category: null, pattern_id: null, confirmed_at: null }]);
   assert.deepEqual(charges, ['test', 'analyze', 'analyze']);
   assert.equal((await db.query('select * from mb_review_targets')).rows.length, 0);
+  await button(page, 'Review suggested Pattern').click();
+  assert.equal(await page.getByLabel('Pattern title', { exact: true }).inputValue(), 'Inconsistent reference axis');
+  await page.getByLabel('Primary Pattern', { exact: true }).selectOption('');
+  await button(page, 'Cancel').click();
 
   await workspace.selectOption({ label: 'Profile' });
   await button(page, 'AI API').click();

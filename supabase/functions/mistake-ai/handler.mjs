@@ -142,7 +142,7 @@ export function createMistakeAIHandler(config, transport = fetch) {
         const result = await rpc('mb_apply_ai_diagnosis', {
           p_owner: user.id, p_ticket: ticket, p_fields: approvedFields(input.fields),
         }, privileged);
-        if (result.ok) return json(await result.json());
+        if (result.ok) return json({ ...await result.json(), occurrence_id: ticket.target ?? ticket.request });
         const error = await result.json();
         if (['40001', 'P0001', 'P0002'].includes(error.code)) throw stale();
         if (error.code === '23505') throw new AIError('This proposal was already applied. Reload the diagnosis.', 409);
@@ -184,7 +184,7 @@ export function createMistakeAIHandler(config, transport = fetch) {
         // Report the stable ID so the client can display the affected file.
         throw new AIError(`Could not retrieve image ${file.id}. Retry or exclude it before analysis.`, 422);
       });
-      const { raw, usage } = await callProvider(transport, provider, signal, evidence);
+      const { raw, usage } = await callProvider(transport, provider, signal, evidence, input.language);
       const proposal = validateDiagnosis(raw, references, provider.key);
       if (!context.attempt?.trim() && ![...references].some(ref => ref.startsWith('attempt.image.'))) {
         if (proposal.evidence_status === 'supported' && proposal.fields.cause) proposal.evidence_status = 'inferred';

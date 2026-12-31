@@ -111,7 +111,7 @@ S5.2 are implemented locally and await user verification.
 
 **Current Web setup.** Enable `VITE_MISTAKE_BOOK_ENABLED=true` and
 restart Vite or rebuild. The full workflow uses the ordered
-[Supabase migrations](supabase/migrations) through `202612310025`,
+[Supabase migrations](supabase/migrations) through `202612310026`,
 configured private Storage and the `mistake-file-download`,
 `mistake-review` and `mistake-ai` Edge Functions. Hosted deployment is
 tracked separately from code completion.
@@ -1410,9 +1410,20 @@ npm.cmd --prefix focuscards-web run build
 git diff --check
 ```
 
+**Optional Pattern and language follow-up.** Migration
+[`202612310026_mistake_optional_pattern.sql`](supabase/migrations/202612310026_mistake_optional_pattern.sql)
+allows confirmation without a Pattern and later assignment with history.
+AI may suggest a reusable Pattern title from the selected mistake
+evidence. The user can review it in the existing assignment flow.
+Both AI functions request generated text in the current interface
+language. The targeted AI and database suite passed 40 tests with
+`node --test tests/mistake-ai.test.mjs tests/mistake-files.test.mjs tests/ai-assistant.test.mjs`.
+The Edge AI workflow, Web lint, build and `git diff --check` passed.
+
 **Hosted acceptance.** For the linked target project, apply the pending
 migrations with `supabase db push`, deploy with
-`supabase functions deploy mistake-ai`, then serve the updated Web client.
+`supabase functions deploy mistake-ai` and
+`supabase functions deploy ai-answer`, then serve the updated Web client.
 Use a user-supplied provider key in the Profile AI panel to complete the
 manual acceptance above. Hosted deployment and live provider requests
 remain unverified. No S5.3 implementation has started.

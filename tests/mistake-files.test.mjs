@@ -1484,6 +1484,7 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     await db.exec('reset role');
     await db.exec(await readFile(new URL('202612280024_mistake_ai_diagnosis.sql', migrations), 'utf8'));
     await db.exec(await readFile(new URL('202612310025_mistake_ai_providers.sql', migrations), 'utf8'));
+    await db.exec(await readFile(new URL('202612310026_mistake_optional_pattern.sql', migrations), 'utf8'));
     const [image] = await sql(`select id, record_id, attachment_role from mb_files where user_id = $1
       and state = 'ready' and attachment_role in ('question','attempt','solution') and record_id is not null limit 1`, [alice]);
     assert.ok(image);
@@ -1549,6 +1550,23 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     assert.deepEqual(corrected.confirmed_at, confirmed.confirmed_at);
     await as(bob);
     assert.deepEqual(await sql('select * from mb_ai_diagnosis_acceptances'), []);
+
+    await as(alice);
+    const independentRecord = randomUUID(), independent = randomUUID();
+    await sql('select mb_create_record($1,$2)', [independentRecord, 'An isolated calculation error']);
+    const diagnosis = { wrong_step: 'Mixed signs', evidence: 'Original calculation', cause: 'Reversed the sign',
+      correction: 'Keep the negative sign', category: 'execution_error' };
+    await sql(`select mb_write_occurrence($1,1,$2,null,$3,'confirm',$4,'[]',null,null,null)`,
+      [independentRecord, independent, randomUUID(), diagnosis]);
+    const [unassigned] = await sql('select pattern_id, confirmed_at, revision from mb_occurrences where id = $1', [independent]);
+    assert.equal(unassigned.pattern_id, null);
+    assert.ok(unassigned.confirmed_at);
+    await sql('select mb_void_occurrence_pattern($1,$2)', [independent, unassigned.revision]);
+    const [assigned] = await sql('select (mb_create_and_reassign_occurrence_pattern($1,$2,$3)).pattern_id as id',
+      [independent, unassigned.revision, 'Later Pattern assignment']);
+    assert.ok(assigned.id);
+    assert.deepEqual(await sql('select previous_pattern_id, new_pattern_id from mb_pattern_membership_history where occurrence_id = $1',
+      [independent]), [{ previous_pattern_id: null, new_pattern_id: assigned.id }]);
   });
 });
 

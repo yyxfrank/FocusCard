@@ -34,6 +34,8 @@ test('provider adapters use official fixed hosts and return only complete answer
     const request = providerRequest(input);
     assert.doesNotMatch(request.url, /attacker|test-key/);
     assert.match(JSON.stringify(request.body), /Explain/);
+    const localized = providerRequest(validateInput({ ...activeAISettings(configured(provider)), question, language: 'zh-CN' }));
+    assert.match(JSON.stringify(localized.body), /Simplified Chinese/);
     assert.equal(Object.values(request.headers).includes(provider === 'gemini' ? input.apiKey : `Bearer ${input.apiKey}`), true);
   }
   assert.equal(providerRequest(validateInput({ ...activeAISettings(configured()), question })).body.store, false);

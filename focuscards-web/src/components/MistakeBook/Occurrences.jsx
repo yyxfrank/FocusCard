@@ -109,7 +109,9 @@ function MembershipHistory({ entries }) {
     <ul className="mt-2 space-y-1">
       {entries.map(entry => <li key={entry.id}>
         <p>{entry.action === 'reassign'
-          ? t("Reassigned from {} to {}", entry.previous_pattern_title ?? 'Unavailable Pattern', entry.new_pattern_title ?? 'Unavailable Pattern')
+          ? entry.previous_pattern_id
+            ? t("Reassigned from {} to {}", entry.previous_pattern_title ?? 'Unavailable Pattern', entry.new_pattern_title ?? 'Unavailable Pattern')
+            : t("Assigned to {}", entry.new_pattern_title ?? 'Unavailable Pattern')
           : t("Membership voided (previously {})", entry.previous_pattern_title ?? 'Unavailable Pattern')}
           {' · '}<time dateTime={entry.created_at}>{new Date(entry.created_at).toLocaleString()}</time></p>
       </li>)}
@@ -168,8 +170,8 @@ function OccurrenceEditor({ editor, recordRevision, patterns, catalog, courseId,
   const [observed, setObserved] = useState(storedTime);
   const [draft, setDraft] = useState(() => initialFields(item));
   const [citations, setCitations] = useState(() => (item?.sources ?? []).map(source => ({ ...source, key: crypto.randomUUID() })));
-  const [pattern, setPattern] = useState('');
-  const [title, setTitle] = useState('');
+  const [pattern, setPattern] = useState(editor.pattern ?? '');
+  const [title, setTitle] = useState(editor.patternTitle ?? '');
   const [reason, setReason] = useState('');
   const request = useRef(null);
   const heading = useId();
@@ -188,7 +190,7 @@ function OccurrenceEditor({ editor, recordRevision, patterns, catalog, courseId,
   const correcting = editor.mode === 'correct';
   const validCitations = sources.every(source => source.document_id);
   const complete = diagnosisFields.every(([key]) => draft[key].trim()) && validCitations;
-  const canConfirm = correcting ? complete && !!reason.trim() : complete && !!pattern && (pattern !== 'new' || !!title.trim());
+  const canConfirm = correcting ? complete && !!reason.trim() : complete && (pattern !== 'new' || !!title.trim());
 
   function send(action) {
     const fields = { ...draft };
@@ -247,7 +249,7 @@ function OccurrenceEditor({ editor, recordRevision, patterns, catalog, courseId,
             setPattern(event.target.value);
             if (event.target.value === 'new' && !title) setTitle(draft.wrong_step.trim().slice(0, 180));
           }}>
-            <option value="">{t("Choose a Pattern to confirm")}</option>
+            <option value="">{t("No Pattern (optional)")}</option>
             <option value="new">{t("Create Pattern")}</option>
             {patterns.filter(existing => !existing.retired_at).map(existing => <option key={existing.id} value={existing.id}>
               {existing.title}
@@ -285,6 +287,7 @@ export default function Occurrences({ api, userId, record, disabled, save, finis
   const [catalog, setCatalog] = useState(null);
   const [catalogError, setCatalogError] = useState(false);
   const [editor, setEditor] = useState(null);
+  const [aiPattern, setAIPattern] = useState(null);
   const [membershipEditor, setMembershipEditor] = useState(null);
   const [membershipPattern, setMembershipPattern] = useState('');
   const [membershipNewTitle, setMembershipNewTitle] = useState('');
@@ -329,6 +332,27 @@ export default function Occurrences({ api, userId, record, disabled, save, finis
   const canFinish = record.workflow !== 'complete' && !!record.kind && hasConfirmed && !hasDrafts;
   const locked = disabled || loading || failure || membershipBusy;
 
+  function reviewSuggestedPattern(id, title) {
+    const item = items.find(candidate => candidate.id === id && !candidate.voided_at);
+    if (!item || locked || editor || membershipEditor) return;
+    const match = data.patterns.find(candidate => !candidate.retired_at &&
+      candidate.title.toLowerCase() === title.trim().toLowerCase());
+    if (match && match.id === item.pattern_id && !item.membership_voided_at) {
+      setMembershipFeedback({ message: 'This Pattern is already assigned.' });
+      return;
+    }
+    const pattern = match?.id ?? 'new';
+    const patternTitle = match ? '' : title.trim();
+    if (item.confirmed_at) {
+      setMembershipFeedback(null);
+      setMembershipPattern(pattern);
+      setMembershipNewTitle(patternTitle);
+      setMembershipEditor(id);
+    } else {
+      setEditor({ id, item, mode: 'draft', pattern, patternTitle });
+    }
+  }
+
   async function changeMembership(task, message) {
     if (locked) return;
     const controller = new AbortController();
@@ -366,8 +390,10 @@ export default function Occurrences({ api, userId, record, disabled, save, finis
     </header>
     {ai && <AIDiagnosis key={record.id} record={record} items={items} ai={ai} fieldLabels={[...diagnosisFields, ...ruleFields]}
       locked={locked || !!editor || !!membershipEditor} needsSave={needsEvidenceSave}
-      attachmentVersion={attachmentVersion} save={async input => {
-        if (!await saveAI(input)) return false;
+      attachmentVersion={attachmentVersion} onReviewPattern={reviewSuggestedPattern} save={async (input, patternTitle) => {
+        const saved = await saveAI(input);
+        if (!saved) return false;
+        if (patternTitle && saved.occurrence_id) setAIPattern({ id: saved.occurrence_id, title: patternTitle });
         setRetry(value => value + 1);
         return true;
       }} />}
@@ -385,6 +411,12 @@ export default function Occurrences({ api, userId, record, disabled, save, finis
         {item.pattern_id && !item.membership_voided_at && <p>{t("Primary Pattern:")} <button type="button" className="underline disabled:opacity-50"
           disabled={disabled} onClick={() => openPattern(item.pattern_id)}>{patterns.get(item.pattern_id)}</button></p>}
         {item.pattern_id && item.membership_voided_at && <p>{t("Primary Pattern: Unassigned (membership voided; previously")} {patterns.get(item.pattern_id)})</p>}
+        {item.confirmed_at && !item.pattern_id && <p>{t("No Pattern assigned")}</p>}
+        {aiPattern?.id === item.id && !item.voided_at && <p>
+          <button type="button" className="underline" disabled={locked || !!editor || !!membershipEditor}
+            onClick={() => reviewSuggestedPattern(item.id, aiPattern.title)}>{t("Review suggested Pattern")}</button>
+          {' · '}{aiPattern.title}
+        </p>}
         <DiagnosisText item={item} showWrongStep={false} />
         <CitationList sources={item.sources} documents={documents} files={files} />
         <DiagnosisHistory entries={item.history} documents={documents} files={files} />
@@ -437,8 +469,8 @@ export default function Occurrences({ api, userId, record, disabled, save, finis
               setMembershipPattern('');
               setMembershipNewTitle('');
               setMembershipEditor(membershipEditor === item.id ? null : item.id);
-            }}>{t("Reassign Pattern")}</button>}
-          {item.confirmed_at && !item.membership_voided_at && <button type="button" className={button}
+            }}>{t(item.pattern_id ? "Reassign Pattern" : "Assign Pattern")}</button>}
+          {item.confirmed_at && item.pattern_id && !item.membership_voided_at && <button type="button" className={button}
             disabled={locked || !!editor || !!membershipEditor} onClick={() => {
               if (!window.confirm(t("Void the Pattern membership for “{}”? The mistake instance and its diagnosis will remain.", item.wrong_step || 'this mistake instance'))) return;
               void changeMembership(signal => api.voidOccurrencePattern(item.id, item.revision, signal),
@@ -450,7 +482,10 @@ export default function Occurrences({ api, userId, record, disabled, save, finis
     {editor && <OccurrenceEditor key={`${editor.id}/${editor.mode}`} editor={editor} recordRevision={revision} patterns={data?.patterns ?? []}
       catalog={catalog} courseId={record.course_id} catalogError={catalogError} busy={locked} onDirtyChange={onDirtyChange}
       close={() => setEditor(null)} save={async draft => {
-        if (await save(draft)) { setEditor(null); setRetry(value => value + 1); }
+        if (await save(draft)) {
+          if (draft.action === 'confirm') setAIPattern(previous => previous?.id === draft.id ? null : previous);
+          setEditor(null); setRetry(value => value + 1);
+        }
       }} />}
     <div className="flex flex-wrap items-center gap-3">
       <button type="button" className={primary} disabled={locked || !!editor || !canFinish} onClick={() => void finish()}>{t("Finish")}</button>

@@ -11,10 +11,11 @@ const primary = 'rounded-md bg-blue-600 px-3 py-1.5 text-sm text-white disabled:
 const roles = { question: 'Original Question', attempt: 'Original Work', solution: 'Correct Solution' };
 const statuses = { supported: 'Supported by evidence', inferred: 'Inference', insufficient_evidence: 'Insufficient evidence' };
 
-function AIDraft({ result, fieldLabels, files, disabled, save, close }) {
+function AIDraft({ result, fieldLabels, files, disabled, save, close, onReviewPattern }) {
   const { t } = useTranslation();
   const fieldId = useId();
   const [values, setValues] = useState(result.proposal.fields);
+  const [includePattern, setIncludePattern] = useState(false);
   const [selected, setSelected] = useState({});
   const { proposal, existing, usage } = result;
   const selectable = Object.keys(values).filter(key => values[key]?.trim() && values[key].trim() !== (existing?.[key] ?? '').trim());
@@ -35,6 +36,13 @@ function AIDraft({ result, fieldLabels, files, disabled, save, close }) {
     <legend className="px-1 font-semibold">{t('AI Draft')}</legend>
     <p className="text-sm font-medium">{t(statuses[proposal.evidence_status])}</p>
     <p className="whitespace-pre-wrap break-words text-sm">{proposal.summary}</p>
+    {proposal.pattern_title && <div className="space-y-1 text-sm">
+      <p>{t('Suggested Pattern')} · {proposal.pattern_title}</p>
+      {existing ? <button type="button" className={button}
+        onClick={() => onReviewPattern(existing.id, proposal.pattern_title)}>{t('Review suggested Pattern')}</button>
+        : <label className="inline-flex items-center gap-2"><input type="checkbox" checked={includePattern}
+          onChange={event => setIncludePattern(event.target.checked)} />{t('Keep this suggestion for confirmation')}</label>}
+    </div>}
     {proposal.evidence_refs.length > 0 && <p className="break-words text-sm">{t('Evidence references')} · {proposal.evidence_refs.map(evidenceLabel).join(', ')}</p>}
     {[[proposal.limitations, 'Analysis limitations'], [proposal.missing_information, 'Missing information'],
       [proposal.knowledge_gaps, 'Possible knowledge gaps']].map(([items, label]) => items.length > 0 && <div key={label} className="text-sm">
@@ -59,7 +67,8 @@ function AIDraft({ result, fieldLabels, files, disabled, save, close }) {
     <div className="flex flex-wrap gap-2">
       <button type="button" className={button} disabled={!selectable.length}
         onClick={() => setSelected(Object.fromEntries(selectable.map(key => [key, true])))}>{t('Select all changes')}</button>
-      <button type="button" className={primary} disabled={!Object.keys(approved).length} onClick={() => void save(approved)}>
+      <button type="button" className={primary} disabled={!Object.keys(approved).length}
+        onClick={() => void save(approved, includePattern ? proposal.pattern_title : null)}>
         {t('Save approved diagnosis')}
       </button>
       <button type="button" className={button} onClick={close}>{t('Discard AI Draft')}</button>
@@ -67,8 +76,8 @@ function AIDraft({ result, fieldLabels, files, disabled, save, close }) {
   </fieldset>;
 }
 
-export default function AIDiagnosis({ record, items, attachmentVersion, ai, fieldLabels, locked, needsSave, save }) {
-  const { t } = useTranslation();
+export default function AIDiagnosis({ record, items, attachmentVersion, ai, fieldLabels, locked, needsSave, save, onReviewPattern }) {
+  const { t, language } = useTranslation();
   const config = mistakeAISettings(ai.settings);
   const providerName = AI_PROVIDERS[config.provider].label;
   const configured = Boolean(config.api_key);
@@ -122,7 +131,7 @@ export default function AIDiagnosis({ record, items, attachmentVersion, ai, fiel
     setError('');
     try {
       const reply = await requestMistakeAI(supabase, {
-        ...config, action: 'analyze', consent: true, record: id, revision,
+        ...config, action: 'analyze', consent: true, record: id, revision, language,
         target: existing?.id ?? null, target_revision: existing?.revision ?? null,
         attachment_version: currentScope.attachment_version, images: selection.map(file => file.id),
       }, controller.signal);
@@ -138,12 +147,12 @@ export default function AIDiagnosis({ record, items, attachmentVersion, ai, fiel
     }
   }
 
-  async function saveApproved(fields) {
+  async function saveApproved(fields, patternTitle) {
     if (active.current || saving || locked || needsSave || draftStale) return;
     setSaving(true);
     setError('');
     try {
-      if (await save({ action: 'apply', approved: true, ticket: result.ticket, fields })) setResult(null);
+      if (await save({ action: 'apply', approved: true, ticket: result.ticket, fields }, patternTitle)) setResult(null);
     } finally { setSaving(false); }
   }
 
@@ -186,8 +195,11 @@ export default function AIDiagnosis({ record, items, attachmentVersion, ai, fiel
       </p>}
     </>}
     {error && <p role="alert" className="break-words text-sm text-red-700 dark:text-red-300">{t(error)}</p>}
-    {draftStale && <p role="status" className="text-sm">{t('Evidence or diagnosis changed. Regenerate before saving this draft.')}</p>}
+    {draftStale && <p role="status" className="text-sm">{t('Evidence or diagnosis changed. Regenerate before saving this draft.')}{' '}
+      <button type="button" className="underline" onClick={() => setResult(null)}>{t('Discard AI Draft')}</button>
+    </p>}
     {result && <AIDraft key={result.ticket} result={result} fieldLabels={fieldLabels} files={result.files}
-      disabled={busy || saving || locked || needsSave || draftStale} save={saveApproved} close={() => setResult(null)} />}
+      disabled={busy || saving || locked || needsSave || draftStale} save={saveApproved} close={() => setResult(null)}
+      onReviewPattern={onReviewPattern} />}
   </div>;
 }

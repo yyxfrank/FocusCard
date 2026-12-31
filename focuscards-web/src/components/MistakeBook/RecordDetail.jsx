@@ -207,7 +207,7 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
       }
       setRecord(previous => next.revision >= previous.revision ? { ...previous, revision: next.revision, workflow: next.workflow } : previous);
       setFeedback({ section: 'diagnosis', message: 'Approved AI diagnosis saved.' });
-      return true;
+      return next;
     });
   }
 

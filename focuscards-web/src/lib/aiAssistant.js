@@ -32,8 +32,8 @@ export function questionForAI(front) {
   return question;
 }
 
-export async function requestAIAnswer(client, settings, front, signal) {
-  const body = { ...activeAISettings(settings), question: questionForAI(front) };
+export async function requestAIAnswer(client, settings, front, signal, language) {
+  const body = { ...activeAISettings(settings), question: questionForAI(front), ...(language ? { language } : {}) };
   const { data, error } = await client.functions.invoke('ai-answer', { body, signal, timeout: 75000 });
   if (signal?.aborted) throw new DOMException('Cancelled', 'AbortError');
   if (error) {

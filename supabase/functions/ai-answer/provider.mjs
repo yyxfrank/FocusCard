@@ -10,23 +10,27 @@ export function validateInput(body) {
   if (!/^[\x21-\x7e]{8,4096}$/.test(apiKey)) throw new Error('请填写有效的 API Key。');
   if (!question) throw new Error('请先在闪卡正面填写问题。');
   if (question.length > MAX_QUESTION_LENGTH) throw new Error(`正面内容不能超过 ${MAX_QUESTION_LENGTH} 个字符。`);
-  return { provider: body.provider, model, apiKey, question };
+  const language = ['en', 'zh-CN'].includes(body.language) ? body.language : undefined;
+  return { provider: body.provider, model, apiKey, question, ...(language ? { language } : {}) };
 }
 
-export function providerRequest({ provider, model, apiKey, question }) {
+export function providerRequest({ provider, model, apiKey, question, language }) {
   const headers = { 'Content-Type': 'application/json' };
+  const instructions = language
+    ? AI_INSTRUCTIONS.replace('in the same language as the question', `in ${language === 'zh-CN' ? 'Simplified Chinese' : 'English'}, even if the question uses another language`)
+    : AI_INSTRUCTIONS;
   if (provider === 'gemini') {
     headers['x-goog-api-key'] = apiKey;
     return { url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, headers,
-      body: { systemInstruction: { parts: [{ text: AI_INSTRUCTIONS }] },
+      body: { systemInstruction: { parts: [{ text: instructions }] },
         contents: [{ role: 'user', parts: [{ text: question }] }],
         generationConfig: { maxOutputTokens: 4096 } } };
   }
   headers.Authorization = `Bearer ${apiKey}`;
   if (provider === 'openai') return { url: 'https://api.openai.com/v1/responses', headers,
-    body: { model, instructions: AI_INSTRUCTIONS, input: question, max_output_tokens: 4096, store: false } };
+    body: { model, instructions, input: question, max_output_tokens: 4096, store: false } };
   return { url: 'https://api.deepseek.com/chat/completions', headers,
-    body: { model, messages: [{ role: 'system', content: AI_INSTRUCTIONS }, { role: 'user', content: question }],
+    body: { model, messages: [{ role: 'system', content: instructions }, { role: 'user', content: question }],
       max_tokens: 4096, stream: false } };
 }
 

@@ -2,12 +2,12 @@ import { useEffect, useMemo, useState } from 'react';
 import { createAIAnswerController, requestAIAnswer } from '../lib/aiAssistant.js';
 import { supabase } from '../lib/supabase.js';
 
-export function useAIAnswer({ front, back, deckId, cardId, active, settings, onAnswer }) {
+export function useAIAnswer({ front, back, deckId, cardId, active, settings, language, onAnswer }) {
   const [state, setState] = useState({ busy: false, error: '', generated: false });
   const controller = useMemo(() => createAIAnswerController({
-    requestAnswer: (chosen, question, signal) => requestAIAnswer(supabase, chosen, question, signal),
+    requestAnswer: (chosen, question, signal) => requestAIAnswer(supabase, chosen, question, signal, language),
     onAnswer, onState: setState,
-  }), [onAnswer]);
+  }), [language, onAnswer]);
   useEffect(() => {
     // Content changes, navigation, credentials changes and unmount invalidate work.
     controller.cancel();

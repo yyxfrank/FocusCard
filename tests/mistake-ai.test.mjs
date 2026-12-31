@@ -11,6 +11,7 @@ const url = 'https://fixture.supabase.co';
 const expectedVersion = 'a'.repeat(64);
 const proposal = {
   version: 1, summary: 'The original work omitted the domain restriction.', evidence_status: 'supported',
+  pattern_title: 'Omitting a domain restriction',
   evidence_refs: ['attempt.text'], missing_information: [], limitations: [], knowledge_gaps: [],
   fields: { wrong_step: 'Applied the formula for x = 0.', evidence: 'The original work substitutes zero.',
     category: 'condition_omission', cause: 'The denominator was not checked.', correction: 'Use x ≠ 0.',
@@ -93,7 +94,7 @@ test('Gemini and DeepSeek probe and analyze through their own hosts and preserve
     ['deepseek', 'deepseek-flash', 'https://api.deepseek.com/chat/completions'],
   ]) {
     const { calls, send, analyze } = fixture();
-    const input = { ...analyze, provider, model };
+    const input = { ...analyze, provider, model, language: 'zh-CN' };
     assert.equal((await send({ ...input, consent: false })).status, 400);
     assert.equal(calls.some(call => call.address.href === endpoint), false);
     assert.deepEqual(await (await send({ action: 'test', provider, model, api_key: key })).json(), { ok: true, usage: {} });
@@ -104,6 +105,7 @@ test('Gemini and DeepSeek probe and analyze through their own hosts and preserve
     const request = calls.at(-1);
     assert.equal(request.address.href, endpoint);
     assert.equal(JSON.stringify(request.body).includes(key), false);
+    assert.match(JSON.stringify(request.body), /Simplified Chinese/);
     if (provider === 'gemini') {
       assert.equal(request.init.headers['x-goog-api-key'], key);
       assert.deepEqual(request.body.contents[0].parts.filter(part => part.inlineData).map(part => part.inlineData.data),

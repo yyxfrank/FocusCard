@@ -35,7 +35,7 @@ function MistakeBookUnavailable({ navigation }) {
 }
 
 function App({ user, accountBar }) {
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
   const {
     error: dbError,
     fetchDecks,
@@ -87,7 +87,7 @@ function App({ user, accountBar }) {
   const editorOpen = workspace === 'cards' && !browsing && !reviewing;
   const ai = useAIAnswer({ front, back, deckId: selectedDeckId, cardId: editingCardId,
     active: editorOpen && !saving,
-    settings: aiSettings, onAnswer: applyAIAnswer });
+    settings: aiSettings, language, onAnswer: applyAIAnswer });
   const { cancel: cancelAI, busy: aiBusy } = ai;
   const handleGenerateAI = () => {
     if (saving || aiBusy || !selectedDeckId) return;
