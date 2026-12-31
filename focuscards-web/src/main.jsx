@@ -8,7 +8,7 @@ import { LanguageProvider } from './locale/LanguageProvider.jsx'
 createRoot(document.getElementById('root')).render(
   <StrictMode>
     <LanguageProvider>
-      <AuthGate>{(user, accountBar) => <App user={user} accountBar={accountBar} />}</AuthGate>
+      <AuthGate>{(user, accountBar) => <App key={user.id} user={user} accountBar={accountBar} />}</AuthGate>
     </LanguageProvider>
   </StrictMode>,
 )

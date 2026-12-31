@@ -1,0 +1,130 @@
+{
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "integer",
+      "enum": [
+        1
+      ]
+    },
+    "summary": {
+      "type": "string"
+    },
+    "evidence_status": {
+      "type": "string",
+      "enum": [
+        "supported",
+        "inferred",
+        "insufficient_evidence"
+      ]
+    },
+    "evidence_refs": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "missing_information": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "limitations": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "knowledge_gaps": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "fields": {
+      "type": "object",
+      "properties": {
+        "wrong_step": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evidence": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "category": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            null,
+            "knowledge_gap",
+            "misunderstanding",
+            "retrieval_failure",
+            "condition_omission",
+            "reasoning_error",
+            "execution_error"
+          ]
+        },
+        "cause": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "correction": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rule_trigger": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rule_action": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rule_verification": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "wrong_step",
+        "evidence",
+        "category",
+        "cause",
+        "correction",
+        "rule_trigger",
+        "rule_action",
+        "rule_verification"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "version",
+    "summary",
+    "evidence_status",
+    "evidence_refs",
+    "missing_information",
+    "limitations",
+    "knowledge_gaps",
+    "fields"
+  ],
+  "additionalProperties": false
+}

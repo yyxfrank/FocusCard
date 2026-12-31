@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { PGlite } from '@electric-sql/pglite';
 import { createDownloadHandler } from '../../supabase/functions/mistake-file-download/handler.mjs';
 import { createReviewHandler } from '../../supabase/functions/mistake-review/handler.mjs';
+import { createMistakeAIHandler } from '../../supabase/functions/mistake-ai/handler.mjs';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const web = new URL('../../focuscards-web/', import.meta.url);
@@ -31,7 +32,7 @@ async function temporaryScreenshots(t) {
     await page.screenshot({ path, animations: 'disabled' });
   };
 }
-export async function startApp(t, { enabled = true } = {}) {
+export async function startApp(t, { enabled = true, openAI } = {}) {
   const shot = await temporaryScreenshots(t);
   const db = new PGlite();
   let browser, server;
@@ -123,6 +124,47 @@ export async function startApp(t, { enabled = true } = {}) {
       const current = [...accounts.values()].find(account => account.access_token === token);
       assert.ok(current, 'Expected an authenticated fixture session');
       if (url.pathname === '/auth/v1/user') return route.fulfill({ json: current.user });
+      if (url.pathname === '/functions/v1/mistake-ai' && openAI) {
+        const handler = createMistakeAIHandler({ url: project, publicKey: 'fixture', secretKey: 'sb_secret_fixture' },
+          async (target, options) => {
+            const address = new URL(target);
+            const path = address.pathname;
+            if (address.hostname === 'api.openai.com') return openAI(JSON.parse(options.body), options);
+            if (path === '/auth/v1/user') return Response.json({ id: current.user.id, role: 'authenticated' });
+            if (path.startsWith('/storage/')) {
+              const bytes = objects.get(path.split('/mistake-book/')[1]);
+              return bytes ? new Response(bytes) : new Response(null, { status: 404 });
+            }
+            const body = JSON.parse(options.body);
+            try {
+              if (path.endsWith('/mb_resolve_file_download')) {
+                const { rows } = await withinAccount(current.user.id, '', tx =>
+                  tx.query('select * from mb_resolve_file_download($1)', [body.p_id]));
+                return Response.json(rows);
+              }
+              if (path.endsWith('/mb_ai_context')) {
+                const { rows } = await withinAccount(current.user.id, '', tx =>
+                  tx.query('select mb_ai_context($1,$2) as result', [body.p_record, body.p_occurrence]));
+                return Response.json(rows[0].result);
+              }
+              assert.equal(path, '/rest/v1/rpc/mb_apply_ai_diagnosis');
+              assert.equal(options.headers.apikey, 'sb_secret_fixture');
+              const { rows } = await db.transaction(async tx => {
+                await tx.exec('set local role service_role');
+                return tx.query('select mb_apply_ai_diagnosis($1,$2,$3) as result', [body.p_owner, body.p_ticket, body.p_fields]);
+              });
+              return Response.json(rows[0].result);
+            } catch (error) {
+              if (!error.code) throw error;
+              t.diagnostic(`Mistake AI RPC (${error.code}) ${error.message}`);
+              return Response.json({ code: error.code }, { status: 400 });
+            }
+          });
+        const result = await handler(new Request(url, {
+          method: request.method(), headers: request.headers(), body: request.postData(),
+        }));
+        return route.fulfill({ status: result.status, headers: Object.fromEntries(result.headers), body: await result.text() });
+      }
       if (url.pathname === '/functions/v1/mistake-review') {
         const handler = createReviewHandler({ url: project, publicKey: 'fixture', secretKey: 'sb_secret_fixture' },
           async (target, options) => {
@@ -227,6 +269,8 @@ export async function startApp(t, { enabled = true } = {}) {
 // persistence, workflow, idempotency and ownership checks under authenticated.
 function execute(tx, { pathname, searchParams: params }, body) {
   switch (pathname) {
+    case '/rest/v1/rpc/mb_ai_context':
+      return tx.query('select mb_ai_context($1,$2) as scalar_result', [body.p_record, body.p_occurrence]);
     case '/rest/v1/rpc/mb_review_history':
       return tx.query('select mb_review_history($1,$2,$3,$4,$5) as scalar_result',
         [body.p_kind, body.p_target, body.p_before_at, body.p_before_type, body.p_before_id]);

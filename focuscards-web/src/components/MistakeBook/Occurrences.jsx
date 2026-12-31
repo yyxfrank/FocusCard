@@ -7,6 +7,7 @@ import { errorCategories } from './classificationOptions.js';
 import ClassificationHelp from './ClassificationHelp.jsx';
 import { LibraryPdfActions } from './LibraryPdf.jsx';
 import ReviewHistory from './ReviewHistory.jsx';
+import AIDiagnosis from './AIDiagnosis.jsx';
 
 const control = 'mt-1 block w-full rounded-md border border-gray-300 bg-white p-2 text-sm dark:border-gray-600 dark:bg-gray-900';
 const button = 'rounded-md border border-gray-300 px-3 py-1.5 text-sm disabled:opacity-50 dark:border-gray-600';
@@ -273,7 +274,8 @@ function OccurrenceEditor({ editor, recordRevision, patterns, catalog, courseId,
   </form>;
 }
 
-export default function Occurrences({ api, userId, record, disabled, save, finish, feedback, onDirtyChange, openPattern, className }) {
+export default function Occurrences({ api, userId, record, disabled, save, finish, feedback, onDirtyChange, openPattern, className,
+  ai, saveAI, needsEvidenceSave, attachmentVersion }) {
   const { t } = useTranslation();
   const library = useMemo(() => createMistakeLibraryApi(supabase, userId), [userId]);
   const files = useMemo(() => createMistakeFilesApi(supabase, userId), [userId]);
@@ -362,6 +364,13 @@ export default function Occurrences({ api, userId, record, disabled, save, finis
         setEditor({ id: crypto.randomUUID(), mode: 'draft' });
       }}>{items.length ? t("Add separate mistake instance") : t("Add mistake instance")}</button>
     </header>
+    {ai && <AIDiagnosis key={record.id} record={record} items={items} ai={ai} fieldLabels={[...diagnosisFields, ...ruleFields]}
+      locked={locked || !!editor || !!membershipEditor} needsSave={needsEvidenceSave}
+      attachmentVersion={attachmentVersion} save={async input => {
+        if (!await saveAI(input)) return false;
+        setRetry(value => value + 1);
+        return true;
+      }} />}
     {failure ? <p role="alert">{t("Could not load diagnoses.")} <button type="button" className="underline"
       onClick={() => setRetry(value => value + 1)}>{t("Retry diagnoses")}</button></p>
       : loading ? <p role="status">{t("Loading diagnoses…")}</p> : null}

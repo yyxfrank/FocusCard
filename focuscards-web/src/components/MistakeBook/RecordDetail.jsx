@@ -7,6 +7,8 @@ import Attachments from './Attachments.jsx';
 import RecordSources from './RecordSources.jsx';
 import AcademicContext from './AcademicContext.jsx';
 import Occurrences from './Occurrences.jsx';
+import { supabase } from '../../lib/supabase.js';
+import { requestMistakeAI } from '../../lib/mistakeBook/ai.js';
 
 const contentFields = [
   ['question_source', 'Question source', 'e.g. Structure EP1 · Q3'],
@@ -45,7 +47,7 @@ function Feedback({ value }) {
   </p>;
 }
 
-export default function RecordDetail({ api, id, userId, navigation, captureWarning, listTitle, onBack, openLibrary, openPattern }) {
+export default function RecordDetail({ api, id, userId, navigation, captureWarning, listTitle, onBack, openLibrary, openPattern, ai }) {
   const { t } = useTranslation();
   const [record, setRecord] = useState(null);
   const [content, setContent] = useState(null);
@@ -58,6 +60,7 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
   const [occurrenceDirty, setOccurrenceDirty] = useState(false);
   const [feedback, setFeedback] = useState(null);
   const [attachmentVersion, setAttachmentVersion] = useState(0);
+  const [pendingAttachments, setPendingAttachments] = useState({});
   const request = useRef(null);
   const attachmentRefresh = useRef(null);
   const conflictHeading = useRef(null);
@@ -65,6 +68,10 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
   const classificationDirty = Object.keys(classification).length > 0;
   const dirty = contentDirty || classificationDirty || occurrenceDirty;
   const busy = pending !== null;
+  const attachmentPending = Object.values(pendingAttachments).some(Boolean);
+  const onPendingAttachmentChange = useCallback((role, value) => {
+    setPendingAttachments(previous => Boolean(previous[role]) === value ? previous : { ...previous, [role]: value });
+  }, []);
 
   const perform = useCallback(async (action, callback) => {
     if (request.current) return;
@@ -85,6 +92,8 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
           ? 'Couldn’t confirm this archive change. Reload the record or try again.'
           : action === 'academic'
           ? 'Couldn’t save the academic context. Your selection is still here. Try saving again.'
+          : action === 'ai-diagnosis'
+          ? error.message
           : ['occurrence', 'finish'].includes(action)
           ? error.code === '23505' ? 'This Pattern title or citation already exists. Choose an existing Pattern or revise the citation.'
             : error.code === 'P0002' ? 'A selected Pattern or citation is unavailable.'
@@ -92,7 +101,7 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
               ? 'Enter a valid date and time for the original mistake.'
               : 'Couldn’t save the diagnosis. Check the fields and try again.'
           : 'Couldn’t confirm the save. Your edits are still here. Try saving again.';
-        const section = ['occurrence', 'finish'].includes(action) ? 'diagnosis'
+        const section = ['occurrence', 'finish', 'ai-diagnosis'].includes(action) ? 'diagnosis'
           : action === 'academic' ? 'academic' : ['content', 'archive'].includes(action) ? 'content' : 'classification';
         setFeedback({ section, error: true, message });
       }
@@ -189,6 +198,19 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
     });
   }
 
+  function saveAIDiagnosis(input) {
+    return perform('ai-diagnosis', async signal => {
+      const next = await requestMistakeAI(supabase, input, signal);
+      if (signal.aborted) return false;
+      if (next?.id !== record.id || next.user_id !== userId || !Number.isInteger(next.revision)) {
+        throw new Error('Could not confirm the diagnosis save. Retry to check its result.');
+      }
+      setRecord(previous => next.revision >= previous.revision ? { ...previous, revision: next.revision, workflow: next.workflow } : previous);
+      setFeedback({ section: 'diagnosis', message: 'Approved AI diagnosis saved.' });
+      return true;
+    });
+  }
+
   async function refreshAttachmentRevision() {
     setAttachmentVersion(value => value + 1);
     attachmentRefresh.current?.abort();
@@ -271,7 +293,8 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
                     <div key={role}>
                       {fields.length > 0 && <h2 className="mb-1 font-semibold">{t(heading)}</h2>}
                       <Attachments userId={userId} recordId={record.id} role={role} version={attachmentVersion}
-                        imageOnly={record.captured_text === null} onChanged={refreshAttachmentRevision}>
+                        imageOnly={record.captured_text === null} onChanged={refreshAttachmentRevision}
+                        onPendingChange={role === 'context' ? undefined : onPendingAttachmentChange}>
                         <div className="space-y-2">
                           {fields.map(field => {
                             const [key] = field;
@@ -289,6 +312,10 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
 
             <Occurrences key={`occurrences/${taxonomyVersion}`} api={api} userId={userId} record={record} className={panel}
               disabled={busy || conflict} save={saveOccurrence} finish={finishDiagnosis} onDirtyChange={setOccurrenceDirty}
+              ai={ai && { ...ai, openSettings: () => {
+                if (!leaveMessage || window.confirm(t(leaveMessage))) ai.openSettings();
+              } }} saveAI={saveAIDiagnosis} needsEvidenceSave={contentDirty || classificationDirty || attachmentPending}
+              attachmentVersion={attachmentVersion}
               openPattern={pattern => { if (!dirty || window.confirm(t(discardMessage))) openPattern(pattern); }}
               feedback={feedback?.section === 'diagnosis' ? feedback : null} />
           </div>

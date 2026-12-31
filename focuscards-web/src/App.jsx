@@ -1,5 +1,5 @@
 import { useTranslation } from "./locale/languageContext.js";
-import { lazy, Suspense, useState, useEffect, useCallback } from 'react';
+import { lazy, Suspense, useState, useEffect, useCallback, useRef } from 'react';
 import WorkspaceLayout from './components/WorkspaceLayout.jsx';
 import Toolbar from './components/Toolbar/Toolbar.jsx';
 import EditorPane from './components/Editor/EditorPane.jsx';
@@ -82,6 +82,7 @@ function App({ user, accountBar }) {
   const [feedback, setFeedback] = useState(null); // { type: 'success'|'error'|'validation', message }
   // Credentials intentionally live only in this authenticated App instance.
   const [aiSettings, setAISettings] = useState(initialAISettings);
+  const mistakeAIConsent = useRef(new Set());
   const applyAIAnswer = useCallback((answer) => { setBack(answer); setDirty(true); }, []);
   const editorOpen = workspace === 'cards' && !browsing && !reviewing;
   const ai = useAIAnswer({ front, back, deckId: selectedDeckId, cardId: editingCardId,
@@ -376,7 +377,9 @@ function App({ user, accountBar }) {
     <Suspense fallback={<WorkspaceLayout navigation={navigation}>
       <p className="p-6 text-sm" role="status">{t("Loading Mistake Book…")}</p>
     </WorkspaceLayout>}>
-      <MistakeBook userId={user.id} navigation={navigation} initialView={mistakeView} />
+      <MistakeBook userId={user.id} navigation={navigation} initialView={mistakeView}
+        ai={{ settings: aiSettings, consent: mistakeAIConsent,
+          openSettings: () => { setProfilePanel('ai'); navigate('profile'); } }} />
     </Suspense>
   );
 

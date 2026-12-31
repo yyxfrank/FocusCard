@@ -16,7 +16,12 @@ Before each task, read:
 2.  This `tasks.md`, including later accepted revisions to earlier tasks.
 3.  [S4_Specification.md](S4_Specification.md) for review policy. The user
     confirmed in S4.0 that it takes precedence for Slice 4.
-4.  Applicable `AGENTS.md` files and repository instructions.
+4.  [S5_Specification.md](S5_Specification.md) for Integrated AI
+    Analysis. Its Slice 5 scope replaces the legacy external exchange
+    plan in the Decision Log and Technical Design, including the old
+    exchange acceptance and replay criteria. Use the existing design
+    for shared data models, owner isolation and private Storage.
+5.  Applicable `AGENTS.md` files and repository instructions.
 
 Priority: confirmed product decisions (including the latest Decision Log
 entries) → approved Technical Design, updated to reflect those decisions
@@ -91,27 +96,25 @@ After every task, report:
 
 ## 3. Overall progress
 
-**2026-12-27 · `main` at `4f7aed5`.** S4.2 is committed in `41424ed` and
-awaits manual acceptance. No task is `READY`. After the user confirms
-S4.2, mark it `DONE` and set S4.3 to `READY`. The next check is a real
-review cycle through delayed retention. The standalone evidence enhancement
-below also requires manual acceptance before Slice 5.
+**2026-12-28 · `main` at `7117e1a`.** The user confirmed acceptance
+through Slice 4, including the separate evidence enhancement. S5.1 and
+S5.2 are implemented locally and await user verification.
 
 | Slice | Status | Current scope |
 | --- | --- | --- |
 | 1. Core text workflow | `DONE` | Home, capture, Inbox, editing, batch changes, archive and search |
 | 2. Files and Course Library | `DONE` | Private images and PDFs, source links, Academic Year and Course |
 | 3. Error Intelligence | `DONE` | Diagnosis, global Patterns, direct evidence, Knowledge Gaps and membership history |
-| 4. Review Engine | `IN PROGRESS` | S4.0–S4.1 accepted, S4.2 awaiting verification, S4.3 queued |
-| 5. External AI Exchange | `NOT STARTED` | Export, validation, comparison and atomic application. See the S5.1 contract question. |
+| 4. Review Engine | `DONE` | Review queues, schedules, history, reassessment and manual acceptance |
+| 5. Integrated AI Analysis | `IN PROGRESS` | S5.1–S5.2 await user verification. S5.3–S5.5 remain queued. |
 | 6. Integration and release | `NOT STARTED` | Hosted checks, personal acceptance, Flashcards compatibility and rollback |
 
 **Current Web setup.** Enable `VITE_MISTAKE_BOOK_ENABLED=true` and
 restart Vite or rebuild. The full workflow uses the ordered
-[Supabase migrations](supabase/migrations) through `202612270023`,
-configured private Storage and the `mistake-file-download` and
-`mistake-review` Edge Functions. Hosted deployment is tracked separately
-from code completion.
+[Supabase migrations](supabase/migrations) through `202612310025`,
+configured private Storage and the `mistake-file-download`,
+`mistake-review` and `mistake-ai` Edge Functions. Hosted deployment is
+tracked separately from code completion.
 
 **Reading earlier tasks.** Verification results and setup notes below
 describe each task at handoff. Later changes include Academic Year and
@@ -464,7 +467,8 @@ the Global Definition of Done for S2.1--S6.3:
   Playwright only when it materially improves verification; do not add
   browser tests for routine controls.
 - Keep focused checks for owner isolation, signed-out/private-file
-  access, import validation, idempotency and atomic writes where relevant.
+  access, structured response validation, idempotency and atomic writes
+  where relevant.
   Do not repeat checks whose underlying code has not changed.
 - Prefer local checks; use staging only when hosted Supabase/Storage
   behaviour must be verified.
@@ -657,8 +661,8 @@ The PDF viewer renders pages to canvas inside an opaque-origin sandbox.
 Record Detail can assign a course, link reusable PDFs with page,
 question and note locators, and save conflict notes citing two links.
 The picker starts within the record's course and requires explicit
-selection to browse another. Linking does not select PDF bytes for an
-export. Apply `202612260005_mistake_book_course_library.sql` and then
+selection to browse another. Apply
+`202612260005_mistake_book_course_library.sql` and then
 `202612260006_mistake_book_course_library_commands.sql` after S2.2.
 
 **Local verification.** `node --test tests/mistake-files.test.mjs tests/mistake-download.test.mjs`
@@ -693,7 +697,6 @@ attachments.
     PDF may be linked to many records and multiple locators.
 -   Start Source Picker in the record's course; widening to other
     courses must be explicit.
--   Separate linking a document from selecting its bytes for export.
 -   Support manual source-conflict notes with citations; no automatic AI
     conflict detection.
 -   Preserve referenced documents and reject deletion of nonempty
@@ -1123,12 +1126,12 @@ appropriate evidence. Displaying an example leaves its schedule unchanged.
 
 ### S4.2 --- Atomic attempts, history and reassessment
 
-**Status: AWAITING USER VERIFICATION**
+**Status: DONE**
 
 **Commit verified on 2026-12-27.** [Review history](focuscards-web/src/components/MistakeBook/ReviewHistory.jsx),
 [migration 022](supabase/migrations/202612260022_mistake_book_review_history.sql)
-and regression tests are in `41424ed`. Manual acceptance is still
-unconfirmed.
+and regression tests are in `41424ed`. The user confirmed manual
+acceptance on 2026-12-28.
 
 **Implementation.** Pattern Detail and confirmed mistake instances show
 separate histories with 20 entries per page. New attempts retain the
@@ -1143,17 +1146,17 @@ its mastery, interval, ease, application time and history. An observation
 at or before retention, a diagnosis correction or a membership change
 leaves the schedule unchanged.
 
-**Manual verification.** Check that the target environment has migration
-022 after 021 and the S4.1 `mistake-review` function. On a retained
+**Manual acceptance checklist.** Check that the target environment has
+migration 022 after 021 and the S4.1 `mistake-review` function. On a retained
 Pattern, open **Review history** and compare it with the history of one
 of its confirmed mistakes.
 
-- [ ] Confirm a historical mistake using its actual observation time.
+- [x] Confirm a historical mistake using its actual observation time.
       Check that the Pattern's next review and mastery stay unchanged.
-- [ ] Confirm a new post-retention mistake in a course. Check for one
+- [x] Confirm a new post-retention mistake in a course. Check for one
       **Reassessment requested** entry, **Reassessment pending**, one due
       Pattern and an independent Subject Review item.
-- [ ] Open the causing record from history. Verify that earlier answers
+- [x] Open the causing record from history. Verify that earlier answers
       and schedules remain intact and unrelated targets are unchanged.
 
 **Migration fix.** The initial hosted push failed with SQLSTATE 42501 when
@@ -1174,8 +1177,8 @@ submissions. `node --test focuscards-web/src/utils/srsEngine.test.js` passed
 21 tests. `npm.cmd --prefix focuscards-web run lint`,
 `npm.cmd --prefix focuscards-web run build`, and `git diff --check` passed.
 Build reported the existing chunk size warning and an asset timing notice.
-The corrected hosted migration and simultaneous hosted submissions
-remain unverified.
+This local run did not cover hosted migration or simultaneous hosted
+submissions.
 
 ```powershell
 $env:NODE_PATH="$env:USERPROFILE/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules"
@@ -1200,42 +1203,37 @@ reassessment is recorded against the correct target.
 
 ### S4.3 --- Slice 4 review acceptance gate
 
-**Status: NOT STARTED**
+**Status: DONE**
 
-**Prerequisite.** Wait for user confirmation of S4.2 acceptance. The local
+The user confirmed Slice 4 acceptance on 2026-12-28. The local
 [review tests](tests/browser/mistake-review.mjs) advance due dates in
-PGlite. Real elapsed retention still needs manual verification.
+PGlite. Actual due times and hosted concurrency results were not
+reported separately with the acceptance.
 
 **Manual acceptance (A5–A6).**
 
-- [ ] Start **Pattern Review** for a new Provisional Pattern. Explain the
+- [x] Start **Pattern Review** for a new Provisional Pattern. Explain the
       cause, trigger and check. Confirm the criterion, supply evidence
       and rate Familiar. Verify Diagnosed → Understood.
-- [ ] At the next scheduled review, use a new question, source, expected
+- [x] At the next scheduled review, use a new question, source, expected
       answer and independent working. Confirm the evidence and rate
       Familiar to reach Applied. Record the next due time. Early practice
       must leave the due time and mastery unchanged.
-- [ ] At or after that due time, demonstrate the skill on a different
+- [x] At or after that due time, demonstrate the skill on a different
       transfer question with a distinct source locator. Confirm the
       evidence, rate Familiar and verify Retained. Inspect the three
       scheduled attempts in **Review history**.
-- [ ] In **Subject Review**, choose the record's Academic Year and Course.
+- [x] In **Subject Review**, choose the record's Academic Year and Course.
       Rate one Occurrence Forgotten, then Familiar on retry. Check that
       the first schedule persists and the Pattern and other Occurrences
       keep their own progress.
-- [ ] Check S4.2's reassessment results and record any remaining hosted
-      verification gaps. Run focused tests for changed scheduling or
-      submission logic and lint/build if application code changes.
-
-**Exit:** Record observed due times and outcomes. Resolve premature
-progression or changes to unrelated targets. Obtain user verification
-and commit before advancing to Slice 5.
+- [x] Include S4.2 reassessment in Slice 4 acceptance.
 
 ------------------------------------------------------------------------
 
 ### Pre-Slice 5 --- Original Work and separate evidence attachments
 
-**Status: AWAITING USER VERIFICATION**
+**Status: DONE**
 
 Quick Capture and Record Detail support separate Original Question,
 Original Work and Correct Solution attachments. The last two sections can
@@ -1253,107 +1251,199 @@ removing one in Record Detail leaves the other in place.
 
 Local verification passed 20 Edge browser checks and 56 database,
 private-file and SRS tests. Web lint, build and `git diff --check` passed.
-The build reported the existing large-chunk warning. Hosted migration
-and manual acceptance remain pending.
+The build reported the existing large-chunk warning. Migration 023 is in
+`ce49fa6`. The user confirmed the prerequisite is complete.
 
-Slice 5 requires acceptance of this enhancement and the replacement
-Slice 5 specification. The exchange tasks below retain their previous
-scope for reference.
+------------------------------------------------------------------------
 
-# Slice 5 --- External AI Export / Import
+# Slice 5 --- Integrated AI Analysis
 
-**Outcome:** Users can select records, Patterns, source documents and
-files; export a portable package; inspect external AI's JSON proposals;
-and apply only explicitly approved changes atomically. No provider API
-key is required.
+**Outcome:** From a saved mistake, the user can run a multimodal diagnosis
+using their own provider key, review editable suggestions and save the
+approved fields through the existing diagnosis workflow.
 
-**Slice exit criteria:** A7 exchange and replay, A8 malicious or
-mismatched input, and preservation of the direct memberships in A3.
+**Scope and sequencing.** Follow [S5_Specification.md](S5_Specification.md).
+S5.1 and S5.2 are one implementation task under the one-task protocol.
+Start with provider configuration and connection testing, then complete
+the single-record diagnosis and its confirmation path in the same
+handoff. Move S5.1 and S5.2 to `AWAITING USER VERIFICATION` together.
+Wait for user acceptance and commit before advancing to S5.3.
 
-### S5.1 --- Export contract, selection and package
+**Existing foundations.** The Profile AI panel already has in-memory
+BYOK settings for Flashcards, and `ai-answer` provides an authenticated,
+text-only provider proxy. Reuse the settings and request-handling
+patterns. Mistake Book already has separate evidence fields and private
+attachments, per-Occurrence diagnosis fields, and revision-checked
+diagnosis commands.
+
+### S5.1 --- AI Provider Configuration and API Foundation
+
+**Status: AWAITING USER VERIFICATION**
+
+The Profile AI panel has independent session-only settings for Flashcards
+and Mistake Book. The Mistake Book form accepts a typed model and a
+separate key. Its copy button immediately applies the current Flashcard
+provider, model and key as a separate configuration for Mistake Book.
+OpenAI, Gemini and DeepSeek support connection testing and diagnosis with
+compatible models. The authenticated `mistake-ai` function tests with a
+built-in image and a minimal JSON response. Diagnosis requires explicit
+first-use consent per provider in the current page session. Migration
+[`202612310025_mistake_ai_providers.sql`](supabase/migrations/202612310025_mistake_ai_providers.sql)
+records the selected provider when suggestions are approved.
+
+-   Extend the existing Profile AI settings for Mistake Book. Support
+    OpenAI, Gemini or DeepSeek and a model with image input and JSON output.
+    Keep the existing Flashcard provider options and workflow.
+-   Provide masked key entry, clear-key action, configuration status
+    and `Test Connection`. Use a minimal authenticated request that
+    distinguishes credential failure from selected-model availability
+    or capability failure.
+-   Keep the key in page-session memory. Pass it per request to a
+    dedicated authenticated Supabase Edge Function such as
+    `mistake-ai`. Use only fixed server-controlled provider endpoints.
+    Keep credentials out of storage, logs, prompts, error bodies and
+    frontend responses.
+-   Explain that requests use the user's provider account and may
+    incur API charges. A ChatGPT subscription does not supply API
+    credits. Return basic usage when available.
+-   Reuse the provider transport for connection testing and diagnosis.
+    Bound requests and responses, handle cancellation and timeouts, and
+    distinguish credentials, quota, rate limits, model capability and
+    network failures.
+
+**Accept:** An authenticated user can set, test and clear their provider key
+and supported model. Invalid credentials and incompatible models produce
+actionable errors. Refresh clears the key. Mocked requests verify auth,
+fixed routing, timeout and credential handling.
+
+### S5.2 --- Single-record AI Diagnosis
+
+**Status: AWAITING USER VERIFICATION**
+
+Record Detail can analyze saved text and selected private images, then
+show the versioned proposal as an editable AI Draft. Explicit approval
+checks the analysis ticket, owner, record and Occurrence revisions, and
+attachment snapshot. Migration
+[`202612280024_mistake_ai_diagnosis.sql`](supabase/migrations/202612280024_mistake_ai_diagnosis.sql)
+applies the approved fields and provenance atomically through the
+Occurrence writer. New diagnoses are saved as drafts. Corrections retain
+their existing Pattern and review state. The proposal format is in
+[`diagnosis.v1.schema.json`](supabase/functions/mistake-ai/diagnosis.v1.schema.json).
+
+-   Add `Analyze with AI` to the existing Mistake Diagnosis section.
+    Link to AI Settings when unconfigured. Require saved evidence or an
+    explicit snapshot, show progress, suppress duplicate requests and
+    ignore results from cancelled or dismissed requests.
+-   Load the authorized record and relevant diagnosis server-side.
+    Collect Original Question, Original Work and Correct Solution
+    independently, including supported image bytes from existing private
+    Storage. Support text-only, image-only, mixed and incomplete evidence.
+    Check every attachment against the current record, show the scope,
+    obtain first-use consent and allow individual image exclusions.
+    Report missing or oversized evidence and enforce text, image count,
+    per-image size, total request, output and duration limits.
+-   Use a maintained diagnosis prompt and a checked-in, versioned,
+    closed response schema. Map observable error, cause, correction and
+    actionable prevention rules to the existing diagnosis fields and
+    classification codes. Distinguish directly supported observations,
+    hypotheses and insufficient evidence. Surface missing or unreadable
+    materials and any proposed knowledge gaps for user review.
+-   Use provider structured output where supported and revalidate on the
+    server with the application-owned schema. Reject malformed JSON, duplicate keys,
+    unknown fields or codes, oversized values, executable instructions
+    and evidence references outside the analyzed scope. Treat evidence
+    and model output as untrusted data.
+-   Show an editable, in-memory AI Draft in the diagnosis interface.
+    Compare with accepted values and preserve them by default. Support
+    field-level edit, accept and reject, explicit accept-all, discard and
+    regeneration. Keep existing values and unsaved edits on provider
+    failure or regeneration unless the user chooses a replacement.
+-   Apply approved fields atomically through the existing diagnosis
+    workflow after explicit confirmation. Verify authentication,
+    ownership, field validity and the evidence and diagnosis versions
+    captured at analysis start. Cover attachment membership and roles as
+    well as text changes. Reject stale proposals and allow review or
+    regeneration. Keep confirmation retry-safe and record minimal
+    accepted provenance where the existing diagnosis model supports it.
+    A new diagnosis can be saved as an Occurrence draft,
+    with ordinary Pattern confirmation left to the user's separate
+    existing workflow.
+-   Protect original evidence, Pattern relationships, review outcomes,
+    schedules, mastery and Flashcards. Provider failures, invalid
+    responses and discards leave accepted data intact.
+
+**Verification and shared exit criteria.** Use mocked provider responses
+and existing test infrastructure. Cover evidence role separation and
+bytes, foreign records and attachments, valid and invalid structured
+output, draft isolation, approved saves, stale proposals and preservation
+on failure. Run focused tests, Web lint/build and `git diff --check`.
+During manual acceptance, test a real user-supplied provider key, image-only
+and mixed evidence, a missing Original Work scenario, and editing,
+discarding and saving suggestions. Reload the accepted diagnosis and
+verify original evidence and review data. Record the hosted or live
+provider status separately if credentials or deployment are unavailable.
+
+**Local verification.** The first command below passed 46 tests. The
+browser command passed two Edge tests using Vite, PGlite and a mocked
+OpenAI endpoint. The AI test exercised setup, connection, consent,
+mixed evidence, draft discard, one edited approved field, and reload.
+The attachment regression test verified that Original Work and Correct
+Solution still save and display separately.
+Web lint, build and `git diff --check` passed. Build retained the
+existing large-chunk warning.
+
+The provider follow-up passed 33 tests with
+`node --test tests/mistake-ai.test.mjs tests/mistake-files.test.mjs`
+and one Edge test with
+`node --test --test-concurrency=1 tests/browser/mistake-ai.mjs` using the
+environment below. It covered mocked Gemini and DeepSeek image payloads,
+provider provenance, and dismissing fresh consent after switching from
+OpenAI to Gemini. Web lint, build and `git diff --check` passed.
+
+```powershell
+node --test tests/mistake-ai.test.mjs tests/ai-assistant.test.mjs tests/mistake-files.test.mjs tests/mistake-download.test.mjs
+$env:NODE_PATH="$env:USERPROFILE/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules"
+$env:BROWSER_CHANNEL='msedge'
+node --test --test-concurrency=1 --test-name-pattern '^(Mistake Book tests OpenAI|Quick Capture and Record Detail keep Original Work)' tests/browser/mistake-ai.mjs tests/browser/mistake-image-capture.mjs
+npm.cmd --prefix focuscards-web run lint
+npm.cmd --prefix focuscards-web run build
+git diff --check
+```
+
+**Hosted acceptance.** For the linked target project, apply the pending
+migrations with `supabase db push`, deploy with
+`supabase functions deploy mistake-ai`, then serve the updated Web client.
+Use a user-supplied provider key in the Profile AI panel to complete the
+manual acceptance above. Hosted deployment and live provider requests
+remain unverified. No S5.3 implementation has started.
+
+### S5.3 --- AI Pattern Matching and Discovery
 
 **Status: NOT STARTED**
 
-**Open contract question.** Technical Design §7 requires outbound
-`patternLinks[]` and shows Global and Domain endpoints. S3.2 Revision A
-removed both the link table and Pattern scopes. Under §7's existing
-no-pairs rule, every export would contain `"patternLinks": []`. Omitting
-the field would require a contract change. Reconcile the obsolete Domain
-examples with the current model before finalizing v1 fixtures. Do not
-infer links from shared courses or tags. Inbound results must still
-reject `patternLinks` at any depth.
+Reuse the AI foundation and confirmed Occurrences to propose matches to
+existing Patterns and identify recurring error mechanisms that might
+warrant a new Pattern. Show the supporting occurrences and uncertainty.
+Return suggestions for review before any membership or Pattern change.
 
--   Add checked-in closed JSON Schemas and typed fixtures for v1.
--   Use current Academic Year and Course assignments, direct Pattern
-    memberships and per-Occurrence diagnoses. Check the §7 examples for
-    removed fields such as original reasoning before defining fixtures.
--   Build explicit selection for records, Patterns, documents and files;
-    start with no files selected.
--   Show locators, included bytes, totals, missing files and privacy
-    warnings. A document link does not automatically include its bytes.
--   Create immutable owner-bound export snapshot/allowlist and recheck
-    ownership/revisions.
--   Generate README, manifest, per-record Markdown, result schema and
-    selected original file bytes. Deduplicate files by stable ID.
--   Label accepted versus draft analysis; include source/provenance
-    instructions. No unrelated data, credentials, signed URLs or
-    unselected entities.
--   Enforce package size budgets with visible split guidance; never
-    silently truncate or omit selected files.
-
-**Accept:** one export package validates and can be inspected; selected
-file bytes match the originals; unselected records/files are excluded;
-the manifest follows the confirmed S5.1 contract and contains no
-invented relationships, credentials or signed URLs.
-
-
-### S5.2 --- Strict import validation and comparison UI
+### S5.4 --- Extended Proposal Review and Atomic Application
 
 **Status: NOT STARTED**
 
--   Accept pasted JSON or a JSON file only. No inbound ZIP, HTML, remote
-    fetch or executable content.
--   Use duplicate-aware parsing and the app-owned closed schema; enforce
-    size/depth/string/array/proposal bounds.
--   Reject unknown/duplicate/unsupported fields, forged IDs, invalid
-    codes, broken references, cycles and any `patternLinks` field or
-    relationship mutation at any depth.
--   Perform no writes during parsing.
--   Resolve proposals against the current user's immutable export
-    snapshot. Compare base and live revisions.
--   Show original evidence read-only, accepted values, proposals,
-    provenance, additions, no-ops, missing information, conflicts and
-    stale changes.
--   Support accept/edit/reject/map-to-existing/declare-distinct. Default
-    to keep existing; no default bulk acceptance.
--   Require explicit confirmation for changed conclusions, primary
-    assignments, shared rules and generated tasks. Block stale
-    dependencies. Cancelling preview writes nothing.
+Extend the S5.2 confirmation path for explicitly approved Pattern and
+prevention-rule proposals. Compare accepted and proposed values, recheck
+affected owners and revisions, and apply the approved changes atomically
+through bounded domain commands. Cover stale and repeated confirmations
+without duplicating writes or altering review history.
 
-**Accept:** invalid input cannot write or close an exchange; accepted
-values are not silently overwritten; foreign references are treated as
-unknown; Pattern links cannot be changed by import; preview/cancel makes
-no database changes.
-
-
-### S5.3 --- Atomic application, receipts and Slice 5 acceptance gate
+### S5.5 --- Global AI Analysis (Optional)
 
 **Status: NOT STARTED**
 
-Implement `mb_apply_exchange` using only approved typed changes,
-explicit decisions and expected revisions. Repeat
-ownership/version/schema checks server-side. Apply through normal
-commands and write the receipt atomically. Exclude Pattern-link writes,
-raw SQL, arbitrary column maps, original-evidence replacement/deletion,
-imported review results, mastery overrides and card writes. One final
-confirmation closes an export; lost acknowledgement reloads the original
-receipt; another analysis requires a fresh export.
-
-Manually complete one export/import round trip. Run tests for
-server-side validation and atomic application, plus lint/build.
-
-**Exit:** import cannot alter Pattern links, review outcomes, original
-evidence or Flashcards; user verifies and commits before Slice 6.
+If scheduled, offer a user-triggered learning analysis over an explicit,
+bounded selection of mistakes and Patterns. Reuse evidence scoping,
+provider handling, structured validation and proposal review. Keep the
+analysis advisory and make evidence limitations visible.
 
 ------------------------------------------------------------------------
 
@@ -1372,8 +1462,9 @@ has a backup.
 **Status: NOT STARTED**
 
 -   Check the target migration history against the repository, including
-    the corrected migration 022. Verify the deployed `mistake-review` and
-    `mistake-file-download` functions with the Web client.
+    the corrected migration 022 and any Slice 5 migrations. Verify the
+    deployed `mistake-review`, `mistake-file-download` and Mistake Book AI
+    functions with the Web client.
 -   Apply pending migrations in order. Take a database backup
     before destructive or data-transforming migrations.
 -   Confirm existing Flashcards data remains accessible after migration.
@@ -1397,7 +1488,9 @@ user data. No full endpoint-by-endpoint security matrix is required.
 
 -   Manually walk through the workflows that will actually be used:
     capture/edit/search, image attachment, Course Library, diagnosis,
-    review and one AI export/import round trip.
+    review and one live integrated AI diagnosis with explicit approval,
+    save and reload. Verify that the original evidence and review data
+    are preserved.
 -   Confirm the main Mistake Book flow works with AI/API disabled.
 -   Smoke-test existing Flashcards login, card creation and review to
     catch obvious regressions; do not rerun the full Web/Mobile suite.
@@ -1460,15 +1553,15 @@ Examples
 - `feat(mistake-book): add course library`
 - `feat(mistake-book): add structured patterns`
 - `feat(mistake-book): add review workflow`
-- `feat(mistake-book): add AI exchange`
+- `feat(mistake-book): add integrated AI diagnosis`
 
 Adapt to the actual scope. Never claim a task is committed unless the
 commit exists.
 
 ## 6. Start/continue prompt for Codex
 
-> Read the sources in Section 1, including `S4_Specification.md` for
-> review work. Check Git status and find the first task marked `READY`.
+> Read the sources in Section 1, including the specification for the
+> current slice. Check Git status and find the first task marked `READY`.
 >
 > If a previous task is `AWAITING USER VERIFICATION`, stop unless I
 > explicitly confirm that I have verified and committed it. If it is

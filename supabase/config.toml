@@ -16,3 +16,7 @@ verify_jwt = false
 [functions.mistake-review]
 # Verify each bearer token with Auth before calculating or writing a rating.
 verify_jwt = false
+
+[functions.mistake-ai]
+# The handler authenticates each caller before using credentials or evidence.
+verify_jwt = false

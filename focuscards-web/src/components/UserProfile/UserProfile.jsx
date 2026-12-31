@@ -86,7 +86,7 @@ export default function UserProfile({ user, mistakeBookEnabled, panel, onChangeP
           <button key={id} aria-pressed={panel === id} onClick={() => onChangePanel(id)}>{t(label)}</button>)}
       </div>
       <div hidden={panel !== 'ai'}>
-        <AISettings settings={aiSettings} onSave={onSaveAISettings} />
+        <AISettings settings={aiSettings} onSave={onSaveAISettings} mistakeBookEnabled={mistakeBookEnabled} />
       </div>
       {mistakeBookEnabled && panel === 'mistakes' && <MistakeProfile userId={user.id} />}
       {showCards && <FlashcardProfile overview={overview} loading={loading} error={error} load={load}

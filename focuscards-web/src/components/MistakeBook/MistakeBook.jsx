@@ -12,7 +12,7 @@ import MistakeReview from './MistakeReview.jsx';
 
 import WorkspaceLayout from '../WorkspaceLayout.jsx';
 
-export default function MistakeBook({ userId, navigation, initialView = 'inbox' }) {
+export default function MistakeBook({ userId, navigation, initialView = 'inbox', ai }) {
   const { t } = useTranslation();
   const [view, setView] = useState(initialView);
   const [id, setId] = useState(null);
@@ -60,7 +60,7 @@ export default function MistakeBook({ userId, navigation, initialView = 'inbox' 
     setId(null);
   }
 
-  if (id) return <RecordDetail api={api} id={id} userId={userId} navigation={navigation}
+  if (id) return <RecordDetail api={api} id={id} userId={userId} navigation={navigation} ai={ai}
     captureWarning={captureWarning} listTitle={title} openLibrary={openLibrary} openPattern={openPattern}
     onBack={() => { setReturned(true); setId(null); }} />;
 

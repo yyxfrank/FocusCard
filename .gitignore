@@ -91,6 +91,7 @@ docs/*
 tests/*
 !tests/mistake-database.test.mjs
 !tests/mistake-download.test.mjs
+!tests/mistake-ai.test.mjs
 !tests/mistake-files.test.mjs
 !tests/storage-fixture.sql
 !tests/hosted/
@@ -106,6 +107,7 @@ tests/browser/*
 !tests/browser/mistake-patterns.mjs
 !tests/browser/mistake-knowledge-gaps.mjs
 !tests/browser/mistake-review.mjs
+!tests/browser/mistake-ai.mjs
 
 screenshots/*
 

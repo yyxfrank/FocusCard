@@ -1479,6 +1479,77 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     await as(null);
     await assert.rejects(sql("select mb_review_evidence($1, 'answer')", [randomUUID()]), { code: '42501' });
   });
+
+  await t.test('AI approval is owner scoped, detects attachment role drift and preserves review and Pattern state', async () => {
+    await db.exec('reset role');
+    await db.exec(await readFile(new URL('202612280024_mistake_ai_diagnosis.sql', migrations), 'utf8'));
+    await db.exec(await readFile(new URL('202612310025_mistake_ai_providers.sql', migrations), 'utf8'));
+    const [image] = await sql(`select id, record_id, attachment_role from mb_files where user_id = $1
+      and state = 'ready' and attachment_role in ('question','attempt','solution') and record_id is not null limit 1`, [alice]);
+    assert.ok(image);
+    const context = async (record, target = null) => (await sql('select mb_ai_context($1,$2) as result', [record, target]))[0].result;
+    const ticket = (record, scope) => ({
+      record, revision: scope.revision, attachment_version: scope.attachment_version,
+      target: scope.occurrence?.id ?? null, target_revision: scope.occurrence?.revision ?? null,
+      request: randomUUID(), model: 'gpt-5-mini', generated_at: new Date().toISOString(),
+    });
+    const approve = async (proposal, fields, owner = alice) => {
+      await db.exec('reset role');
+      return db.transaction(async tx => {
+        await tx.exec('set local role service_role');
+        return (await tx.query('select mb_apply_ai_diagnosis($1,$2,$3) as result', [owner, proposal, fields])).rows[0].result;
+      });
+    };
+    await as(bob);
+    assert.equal(await context(image.record_id), null);
+    await as(alice);
+    const stale = ticket(image.record_id, await context(image.record_id));
+    await assert.rejects(sql('select mb_apply_ai_diagnosis($1,$2,$3)', [alice, stale, { cause: 'Analysis' }]), { code: '42501' });
+    await sql('select mb_edit_record_image($1,$2,null,null)', [image.id, image.attachment_role === 'solution' ? 'attempt' : 'solution']);
+    const changed = await context(image.record_id);
+    assert.equal(changed.revision, stale.revision);
+    assert.notEqual(changed.attachment_version, stale.attachment_version);
+    await assert.rejects(approve(stale, { cause: 'Analysis' }), { code: '40001' });
+    assert.deepEqual(await sql('select * from mb_ai_diagnosis_acceptances'), []);
+
+    const scope = ticket(image.record_id, changed);
+    await assert.rejects(approve(scope, { cause: 'Analysis' }, bob), { code: 'P0001', message: 'Record not found' });
+    const protectedState = async () => (await sql(`select jsonb_build_array(
+      (select jsonb_agg(to_jsonb(t) order by t.kind,t.target_id) from mb_review_targets t),
+      (select jsonb_agg(to_jsonb(p) order by p.id) from mb_patterns p),
+      (select jsonb_agg(to_jsonb(f) order by f.id) from mb_files f)
+    ) as result`))[0].result;
+    const before = await protectedState();
+    const result = await approve(scope, { cause: 'Edited AI cause', category: 'reasoning_error' });
+    assert.equal(result.id, image.record_id);
+    assert.deepEqual(await approve(scope, { cause: 'Edited AI cause', category: 'reasoning_error' }), result);
+    await assert.rejects(approve(scope, { cause: 'Changed after approval' }), { code: '23505' });
+    const [saved] = await sql('select cause, category, confirmed_at, pattern_id from mb_occurrences where id = $1', [scope.request]);
+    assert.deepEqual(saved, { cause: 'Edited AI cause', category: 'reasoning_error', confirmed_at: null, pattern_id: null });
+    assert.deepEqual(await protectedState(), before);
+    await as(alice);
+    assert.equal((await sql('select model from mb_ai_diagnosis_acceptances'))[0].model, 'gpt-5-mini');
+    const next = ticket(image.record_id, await context(image.record_id, scope.request));
+    await sql('select mb_save_record_draft($1,$2,null,$3,null,null)', [image.record_id, next.revision, 'New question text']);
+    await assert.rejects(approve(next, { cause: 'Outdated' }), { code: 'P0001' });
+    await as(alice);
+    const [confirmed] = await sql(`select id, record_id, category, confirmed_at from mb_occurrences
+      where user_id = $1 and confirmed_at is not null and voided_at is null limit 1`, [alice]);
+    assert.ok(confirmed);
+    const toCorrect = ticket(confirmed.record_id, await context(confirmed.record_id, confirmed.id));
+    await db.exec('reset role');
+    const beforeCorrection = await protectedState();
+    await approve({ ...toCorrect, provider: 'deepseek', model: 'deepseek-flash' }, { cause: 'Reviewed AI correction' });
+    assert.deepEqual(await sql('select provider, model from mb_ai_diagnosis_acceptances where request_id = $1', [toCorrect.request]),
+      [{ provider: 'deepseek', model: 'deepseek-flash' }]);
+    assert.deepEqual(await protectedState(), beforeCorrection);
+    const [corrected] = await sql('select cause, category, confirmed_at from mb_occurrences where id = $1', [confirmed.id]);
+    assert.equal(corrected.cause, 'Reviewed AI correction');
+    assert.equal(corrected.category, confirmed.category);
+    assert.deepEqual(corrected.confirmed_at, confirmed.confirmed_at);
+    await as(bob);
+    assert.deepEqual(await sql('select * from mb_ai_diagnosis_acceptances'), []);
+  });
 });
 
 test('attachment validation applies the image and PDF limits before upload', () => {

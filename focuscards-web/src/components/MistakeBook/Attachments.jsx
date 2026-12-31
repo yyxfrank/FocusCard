@@ -92,7 +92,7 @@ function AttachmentThumbnail({ api, file }) {
 }
 
 export default function Attachments({ userId, recordId, recovery = false, imageOnly = false, onChanged,
-  role, version, children }) {
+  role, version, onPendingChange, children }) {
   const { t } = useTranslation();
   const api = useMemo(() => createMistakeFilesApi(supabase, userId), [userId]);
   const [files, setFiles] = useState(null);
@@ -107,6 +107,9 @@ export default function Attachments({ userId, recordId, recovery = false, imageO
   const previewId = useRef(null);
   const picker = useRef(null);
   const lastVersion = useRef(version);
+  const hasPendingEdit = (busy !== null && busy !== 'loading') || queue.length > 0;
+
+  useEffect(() => { onPendingChange?.(role, hasPendingEdit); }, [onPendingChange, role, hasPendingEdit]);
 
   const refresh = useCallback(async signal => {
     try {
