@@ -311,9 +311,12 @@ run automatically; a missing RPC produces an actionable error on the page.
 
 The updated clients sign in with username/password and register with
 username/email/password. Follow [USERNAME_LOGIN.md](USERNAME_LOGIN.md) to apply
-the username migration, deploy its Edge Function, turn Confirm Email off, and
+the username migration, deploy its Edge Function, enable Confirm Email, and
 assign a readable username to existing accounts. The Email provider stays enabled.
 Existing account passwords and card ownership are unchanged.
+
+Use the [Web account verification checklist](ACCOUNT_AUTH.md) to configure
+account email links and verify the signup, email change and password flows.
 
 ## Initial administrator
 

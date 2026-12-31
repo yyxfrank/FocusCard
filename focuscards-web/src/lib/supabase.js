@@ -8,6 +8,7 @@
  */
 
 import { createClient } from '@supabase/supabase-js';
+import { readAuthCallback } from './accountAuth.js';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
@@ -19,4 +20,6 @@ if (!supabaseUrl || !supabaseKey) {
   );
 }
 
+// The SDK consumes the URL fragment during initialization.
+export const authCallback = readAuthCallback(window.location.href);
 export const supabase = createClient(supabaseUrl, supabaseKey);

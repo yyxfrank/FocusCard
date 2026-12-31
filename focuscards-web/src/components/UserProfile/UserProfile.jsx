@@ -5,13 +5,14 @@ import { fetchAccountOverview, registeredDays } from '../../lib/accountOverview.
 import AISettings from './AISettings.jsx';
 import FlashcardProfile from './FlashcardProfile.jsx';
 import MistakeProfile from './MistakeProfile.jsx';
+import AccountSecurity from './AccountSecurity.jsx';
 
 const formatDate = (value, language) => value && !Number.isNaN(new Date(value).getTime())
   ? new Date(value).toLocaleDateString(language) : '—';
 
-const panels = [['ai', 'AI API'], ['mistakes', 'Mistake Profile'], ['cards', 'Flashcard Profile']];
+const panels = [['account', 'Account'], ['ai', 'AI API'], ['mistakes', 'Mistake Profile'], ['cards', 'Flashcard Profile']];
 
-export default function UserProfile({ user, mistakeBookEnabled, panel, onChangePanel,
+export default function UserProfile({ user, mistakeBookEnabled, panel, onChangePanel, accountMessage,
   onOpenEditor, onDeckAction, onOverviewLoaded, aiSettings, onSaveAISettings }) {
   const { t, language } = useTranslation();
   const [overview, setOverview] = useState(null);
@@ -85,6 +86,7 @@ export default function UserProfile({ user, mistakeBookEnabled, panel, onChangeP
         {panels.map(([id, label]) => (id !== 'mistakes' || mistakeBookEnabled) &&
           <button key={id} aria-pressed={panel === id} onClick={() => onChangePanel(id)}>{t(label)}</button>)}
       </div>
+      {panel === 'account' && <AccountSecurity user={user} callbackMessage={accountMessage} />}
       <div hidden={panel !== 'ai'}>
         <AISettings settings={aiSettings} onSave={onSaveAISettings} mistakeBookEnabled={mistakeBookEnabled} />
       </div>

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { startApp } from './mistake-fixture.mjs';
 
 test('new-account tutorial saves real work and persists completion and dismissal', async t => {
-  const { db, openPage, signIn } = await startApp(t);
+  const { db, openPage, openEmailLink, signIn } = await startApp(t);
   const page = await openPage();
   const link = name => page.getByRole('button', { name, exact: true });
   const tutorial = page.locator('.tutorial-panel');
@@ -17,6 +17,9 @@ test('new-account tutorial saves real work and persists completion and dismissal
   await page.getByLabel('Email').fill('tutorial_check@example.test');
   await page.getByLabel('Password').fill('password123');
   await link('Create account').click();
+  await page.getByRole('heading', { name: 'Verify your email' }).waitFor();
+  assert.equal(await page.locator('.app-shell').count(), 0);
+  await openEmailLink(page, 'tutorial_check', 'signup');
   await step('Welcome to Mistake Book');
   await page.getByLabel('Interface language').selectOption('zh-CN');
   await step('欢迎使用错题本');

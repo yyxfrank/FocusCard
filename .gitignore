@@ -89,6 +89,7 @@ prompts/
 docs/*
 
 tests/*
+!tests/account-auth.test.mjs
 !tests/mistake-database.test.mjs
 !tests/mistake-download.test.mjs
 !tests/mistake-ai.test.mjs
@@ -99,6 +100,7 @@ tests/*
 !tests/browser/
 tests/browser/*
 !tests/browser/mistake-fixture.mjs
+!tests/browser/account-auth.mjs
 !tests/browser/mistake-inbox.mjs
 !tests/browser/mistake-dashboard.mjs
 !tests/browser/mistake-detail.mjs

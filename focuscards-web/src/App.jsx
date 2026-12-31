@@ -36,7 +36,7 @@ function MistakeBookUnavailable({ navigation }) {
   </WorkspaceLayout>;
 }
 
-function App({ user, accountBar }) {
+function App({ user, accountBar, accountMessage }) {
   const { t, language } = useTranslation();
   const { tour, replay, signal: tutorialSignal, exit: exitTutorial } = useTutorial(user.id, mistakeBookEnabled);
   const {
@@ -57,10 +57,10 @@ function App({ user, accountBar }) {
   const [selectedDeckId, setSelectedDeckId] = useState(null);
   const [selectedDeckName, setSelectedDeckName] = useState('');
   const [saving, setSaving] = useState(false);
-  const [workspace, setWorkspace] = useState(initialWorkspace);
+  const [workspace, setWorkspace] = useState(() => accountMessage ? 'profile' : initialWorkspace());
   const [mistakeView, setMistakeView] = useState('inbox');
   const [homeFocus, setHomeFocus] = useState(null);
-  const [profilePanel, setProfilePanel] = useState(mistakeBookEnabled ? 'mistakes' : 'cards');
+  const [profilePanel, setProfilePanel] = useState(accountMessage ? 'account' : mistakeBookEnabled ? 'mistakes' : 'cards');
   // Reviewing a different deck must leave the editor and its draft intact.
   const [reviewDeckId, setReviewDeckId] = useState(null);
   const reviewing = Boolean(reviewDeckId);
@@ -398,7 +398,7 @@ function App({ user, accountBar }) {
     onClose={() => setReviewDeckId(null)} />;
 
   if (profileOpen) return <WorkspaceLayout navigation={navigation}>
-    <UserProfile user={user} mistakeBookEnabled={mistakeBookEnabled}
+    <UserProfile user={user} mistakeBookEnabled={mistakeBookEnabled} accountMessage={accountMessage}
       panel={profilePanel} onChangePanel={setProfilePanel} onOpenEditor={openEditor}
       aiSettings={aiSettings} onSaveAISettings={setAISettings}
       onDeckAction={handleProfileDeckAction} onOverviewLoaded={handleOverviewLoaded} />

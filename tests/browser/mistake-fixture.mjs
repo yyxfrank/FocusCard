@@ -78,14 +78,16 @@ export async function startApp(t, { enabled = true, openAI } = {}) {
     await tx.query("select set_config('request.jwt.claim.sub', $1, true), set_config('storage.test_operation', $2, true)", [id, operation]);
     return work(tx);
   });
-  async function addAccount(name, { fresh = false } = {}) {
+  async function addAccount(name, { fresh = false, email = name + '@example.com', verified = true } = {}) {
     const id = crypto.randomUUID();
     await db.query('insert into auth.users values ($1, $2)', [id, { username: name }]);
     if (!fresh) await db.query("update tutorial_progress set status = 'dismissed' where user_id = $1", [id]);
     const exp = Math.floor(Date.now() / 1000) + 3600;
     const payload = Buffer.from(JSON.stringify({ sub: id, exp })).toString('base64url');
+    const created = new Date().toISOString();
     const session = {
-      user: { id, created_at: new Date().toISOString(), email: name + '@example.com', user_metadata: { username: name } }, expires_at: exp,
+      user: { id, created_at: created, email, email_confirmed_at: verified ? created : null,
+        user_metadata: { username: name } }, expires_at: exp,
       access_token: `e30.${payload}.e30`, refresh_token: 'fixture', token_type: 'bearer', expires_in: 3600,
     };
     accounts.set(name, session);
@@ -116,8 +118,9 @@ export async function startApp(t, { enabled = true, openAI } = {}) {
       const request = route.request();
       const url = new URL(request.url());
       if (url.pathname === '/auth/v1/signup') {
-        const { data: { username } } = request.postDataJSON();
-        return route.fulfill({ json: await addAccount(username, { fresh: true }) });
+        const { email, data: { username } } = request.postDataJSON();
+        const { user } = await addAccount(username, { email, fresh: true, verified: false });
+        return route.fulfill({ json: { ...user, identities: [{ provider: 'email' }] } });
       }
       if (url.pathname === '/auth/v1/logout') return route.fulfill({ status: 204 });
       if (url.pathname === '/functions/v1/username-login') {
@@ -267,7 +270,16 @@ export async function startApp(t, { enabled = true, openAI } = {}) {
     return page;
   }
   const signIn = async name => openPage('/', await addAccount(name));
-  return { db, signIn, addAccount, openPage, shot };
+  async function openEmailLink(page, username, type) {
+    const session = accounts.get(username);
+    session.user.email_confirmed_at ??= new Date().toISOString();
+    const fragment = new URLSearchParams({ type, access_token: session.access_token,
+      refresh_token: session.refresh_token, token_type: session.token_type, expires_in: session.expires_in });
+    const destination = type === 'email_change' ? 'email-change' : type;
+    await page.goto(origin + '/?auth=' + destination + '#' + fragment);
+  }
+
+  return { db, signIn, addAccount, openPage, openEmailLink, shot };
 }
 
 // Only translate the HTTP calls used by this flow. The migrations handle all
