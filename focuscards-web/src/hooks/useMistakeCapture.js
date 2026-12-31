@@ -8,7 +8,7 @@ function fileFailure(error) {
   return 'Upload unconfirmed';
 }
 
-export function useMistakeCapture(api, files, { onSaved, refresh }) {
+export function useMistakeCapture(api, files, { onSaved, refresh }, onCaptured) {
   const [text, setText] = useState('');
   const [evidence, setEvidence] = useState({ attempt: '', solution: '' });
   const [images, setImages] = useState([]);
@@ -109,6 +109,7 @@ export function useMistakeCapture(api, files, { onSaved, refresh }) {
 
   async function upload(batch, signal) {
     let failed = 0;
+    let firstSavedId;
     for (const job of batch) {
       const phase = (value, error = false) => setJobs(current => current.map(item => item.id === job.id
         ? { ...item, phase: value, error } : item));
@@ -120,6 +121,7 @@ export function useMistakeCapture(api, files, { onSaved, refresh }) {
         const result = await files.upload({ id: job.id, recordId: job.recordId, blob: job.file,
           attachmentRole: job.role === 'question' ? undefined : job.role, onPhase: phase }, signal);
         if (result.state !== 'ready') throw new Error('Image no longer available');
+        firstSavedId ??= job.recordId;
         setJobs(previous => previous.filter(item => item.id !== job.id));
       } catch (error) {
         if (signal.aborted) return;
@@ -131,6 +133,7 @@ export function useMistakeCapture(api, files, { onSaved, refresh }) {
     setFeedback(failed ? { error: true, uploadFailure: true, message: 'Some images still need attention. Retry the individual uploads below.' }
       : { uploadSuccess: true, message: 'Saved to Inbox' });
     void refresh();
+    return firstSavedId;
   }
 
   function save() {
@@ -144,17 +147,22 @@ export function useMistakeCapture(api, files, { onSaved, refresh }) {
       const input = JSON.stringify([hasText ? text : null, images.map(image => image.id), split, initialEvidence]);
       if (pending.current?.input !== input) pending.current = { id: crypto.randomUUID(), input };
       const recordId = pending.current.id;
+      let savedText;
       if (hasText) {
         const record = !split && (images.length || initialEvidence)
           ? await api.createImageCapture(recordId, text, images, signal, initialEvidence)
           : await api.capture({ id: recordId, text }, signal);
         if (signal.aborted) return;
-        if (record.workflow === 'inbox' && !record.archived_at) onSaved(record);
+        if (record.workflow === 'inbox' && !record.archived_at) {
+          savedText = record.id;
+          onSaved(record);
+        }
         else void refresh();
         if (!images.length) {
           clearDraft();
           setFeedback({ message: record.workflow === 'inbox' && !record.archived_at
             ? 'Saved to Inbox' : 'Already saved and moved out of the Inbox.' });
+          if (savedText) onCaptured?.(savedText);
           return;
         }
       } else if (!split) {
@@ -165,7 +173,8 @@ export function useMistakeCapture(api, files, { onSaved, refresh }) {
         recordId: split ? image.separateId : recordId }));
       clearDraft();
       setJobs(previous => [...previous, ...batch]);
-      await upload(batch, signal);
+      const savedImage = await upload(batch, signal);
+      if (!signal.aborted && (savedText || savedImage)) onCaptured?.(savedText || savedImage);
     });
   }
 
@@ -178,7 +187,10 @@ export function useMistakeCapture(api, files, { onSaved, refresh }) {
     change(value) { setText(value); setFeedback(null); },
     changeEvidence(role, value) { setEvidence(previous => ({ ...previous, [role]: value })); },
     removeImage(id) { setImages(previous => previous.filter(image => image.id !== id)); },
-    retry(job) { return run(signal => upload([job], signal)); },
+    retry(job) { return run(async signal => {
+      const id = await upload([job], signal);
+      if (id && !signal.aborted) onCaptured?.(id);
+    }); },
     dismiss(id) { setJobs(previous => previous.filter(job => job.id !== id)); },
     recovered,
   };

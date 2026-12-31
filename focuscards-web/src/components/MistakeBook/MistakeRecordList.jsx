@@ -8,7 +8,7 @@ import { imageCaptureTitle } from '../../lib/mistakeBook/records.js';
 const timestamp = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const batchPanel = 'mb-3 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-4 text-sm';
 
-const RecordList = memo(function RecordList({ rows, openRecord, busy, selecting, selected, toggleRecord }) {
+const RecordList = memo(function RecordList({ rows, openRecord, busy, selecting, selected, toggleRecord, tutorialRecordId }) {
   return (
     <ol className="rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 divide-y divide-gray-200 dark:divide-gray-700">
       {rows.map(record => {
@@ -19,7 +19,8 @@ const RecordList = memo(function RecordList({ rows, openRecord, busy, selecting,
               aria-label={`Select ${label.slice(0, 60)}`}
               checked={selected.has(record.id)} onChange={() => toggleRecord(record)}
               disabled={busy || (!selected.has(record.id) && selected.size >= 50)} />}
-            <button type="button" onClick={() => openRecord(record.id)} disabled={busy}
+            <button type="button" data-tour={record.id === tutorialRecordId ? 'captured-record' : undefined}
+              onClick={() => openRecord(record.id)} disabled={busy}
               className="flex items-start gap-4 w-full p-4 sm:p-5 text-left rounded-lg hover:bg-blue-50 dark:hover:bg-gray-700">
               <div className="flex-1 min-w-0">
                 <p dir="auto" className="line-clamp-3 text-sm leading-relaxed whitespace-pre-line wrap-anywhere">
@@ -40,7 +41,7 @@ const RecordList = memo(function RecordList({ rows, openRecord, busy, selecting,
   );
 });
 
-export default function MistakeRecordList({ title, view, api, filters, onSearch, rows, count, hasMore, loading, error, refresh, retry, loadMore, openRecord, openEvidence, busy, onBatchBusy }) {
+export default function MistakeRecordList({ title, view, api, filters, onSearch, rows, count, hasMore, loading, error, refresh, retry, loadMore, openRecord, openEvidence, busy, onBatchBusy, tutorialRecordId }) {
   const { t } = useTranslation();
   const [selecting, setSelecting] = useState(false);
   const [selected, setSelected] = useState(() => new Map());
@@ -170,6 +171,7 @@ export default function MistakeRecordList({ title, view, api, filters, onSearch,
         </div>
       )}
       {rows.length > 0 && <RecordList rows={rows} openRecord={openRecord} busy={locked} selecting={selecting}
+        tutorialRecordId={tutorialRecordId}
         selected={selected} toggleRecord={toggleRecord} />}
       {hasMore && !error && <button className="block mx-auto mt-4 py-2 text-sm hover:underline disabled:opacity-50"
         onClick={loadMore} disabled={loading || locked}>{t("Load more")}</button>}

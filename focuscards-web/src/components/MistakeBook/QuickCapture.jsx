@@ -35,7 +35,7 @@ export default function QuickCapture({ text, change, hasText, saving, checking, 
   }
 
   return (
-    <form aria-labelledby="capture-title" onSubmit={submit}
+    <form data-tour="capture" aria-labelledby="capture-title" onSubmit={submit}
       onPaste={event => {
         const files = [...event.clipboardData.files];
         if (!files.length) return;
@@ -55,7 +55,7 @@ export default function QuickCapture({ text, change, hasText, saving, checking, 
         const role = event.target.closest('[data-capture-role]')?.dataset.captureRole;
         void addImages(files, role);
       }}>
-      <h2 className="text-lg font-semibold tracking-tight mb-3" id="capture-title">
+      <h2 data-tour="capture-entry" className="text-lg font-semibold tracking-tight mb-3" id="capture-title">
         <label htmlFor="mistake-text">{t("Quick capture")}</label>
       </h2>
       <div className="rounded-xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 focus-within:border-blue-500 dark:focus-within:border-gray-400 focus-within:ring-2 focus-within:ring-blue-500/10 dark:focus-within:ring-white/10">

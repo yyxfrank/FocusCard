@@ -61,13 +61,13 @@ const extensions = [
 
 // ── Sub-editor component ──────────────────────────────────────────
 
-function EditorField({ label, value, onChange, placeholder, headerControls, aboveEditor }) {
+function EditorField({ label, value, onChange, placeholder, headerControls, aboveEditor, tourTarget }) {
   const { t } = useTranslation();
   const { theme } = useWebTheme();
   const example = splitCodeExample(value);
   const change = (updates) => onChange(joinCodeExample({ ...example, ...updates }));
   return (
-    <div className="flex flex-col flex-1 min-h-0 overflow-hidden">
+    <div data-tour={tourTarget} className="flex flex-col flex-1 min-h-0 overflow-hidden">
       <div className="flex items-center justify-between px-3 py-2 border-b border-gray-100 dark:border-gray-800">
         <h2 className="text-xs font-semibold uppercase tracking-wider text-gray-400">{t(label)}</h2>
         <div className="flex flex-wrap items-center justify-end gap-4">
@@ -135,6 +135,7 @@ export default function EditorPane({
   aiConfigured,
   onGenerateAI,
   onOpenAISettings,
+  onTutorialSave,
 }) {
   const { t } = useTranslation();
   const [aiEnabled, setAIEnabled] = useState(false);
@@ -143,7 +144,7 @@ export default function EditorPane({
   return (
     <div className="flex flex-col h-full relative">
       {/* Save hint bar */}
-      <div className="flex items-center justify-between px-3 py-1 text-xs text-gray-400 dark:text-gray-500 border-b border-gray-100 dark:border-gray-800">
+      <div className="flex items-center justify-between gap-2 px-3 py-1 text-xs text-gray-400 dark:text-gray-500 border-b border-gray-100 dark:border-gray-800">
         {editingCardId ? (
           <span className="text-blue-500 font-medium">{t("Editing card")}</span>
         ) : (
@@ -161,9 +162,13 @@ export default function EditorPane({
         ) : (
           <span className="text-amber-500">{t("Select a deck to start creating cards")}</span>
         )}
+        {onTutorialSave && <button type="button" data-tour="save-card" disabled={saving || ai.busy}
+          className="shrink-0 rounded-md bg-blue-600 px-2 py-1 disabled:opacity-50"
+          onClick={onTutorialSave}>{t("Save card")}</button>}
       </div>
 
       <EditorField
+        tourTarget="card-front"
         label={t("Front")}
         value={front}
         onChange={onFrontChange}
@@ -171,6 +176,7 @@ export default function EditorPane({
       />
       <div className="border-t border-gray-200 dark:border-gray-700" />
       <EditorField
+        tourTarget="card-back"
         label={t("Back")}
         value={back}
         onChange={onBackChange}

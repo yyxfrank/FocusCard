@@ -79,6 +79,62 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   --crumb-muted: #52525b; --crumb-hover: #f4f4f5; --crumb-accent: #1d4ed8; --crumb-active: #eff6ff;
 }
 .workspace-path, .workspace-path li, .workspace-brand, .card-views { display: flex; align-items: center; }
+.workspace-account { display: flex; justify-content: flex-end; align-items: center; gap: 10px; min-width: 0; }
+.workspace-account .account-bar { flex: 1; }
+.workspace-help {
+  display: grid; place-items: center; flex: none; width: 30px; height: 30px;
+  border: 1px solid #a1a1aa; border-radius: 50%; font-size: 14px; font-weight: 600;
+}
+.workspace-help:hover, .tutorial-exit:hover { background: #71717a24; }
+.tutorial-panel, .workspace-help-dialog {
+  --help-background: #fff; --help-text: #18181b; --help-border: #d4d4d8;
+  --help-accent: #1d4ed8; --help-button: #fff;
+  background: var(--help-background); color: var(--help-text);
+  border: 1px solid var(--help-border); border-radius: 12px;
+  box-shadow: 0 12px 36px #0005; font-size: 14px; line-height: 1.5;
+}
+.dark :is(.tutorial-panel, .workspace-help-dialog) {
+  --help-background: #18181b; --help-text: #f4f4f5; --help-border: #52525b;
+  --help-accent: #bef264; --help-button: #18181b;
+}
+.workspace-help-dialog {
+  inset: 0; margin: auto; width: min(34rem, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px); overflow: auto;
+}
+.workspace-help-dialog::backdrop { background: #0009; }
+.workspace-help-dialog header {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 20px; border-bottom: 1px solid var(--help-border);
+}
+.workspace-help-dialog h2, .tutorial-panel h2 { font-size: 16px; font-weight: 650; }
+.workspace-help-content { padding: 16px 20px 20px; }
+.workspace-help-replay { padding-bottom: 16px; }
+.workspace-help-replay h3 { font-weight: 600; }
+.workspace-help-replay p { margin: 2px 0 10px; }
+.workspace-help-dialog details { border-top: 1px solid var(--help-border); padding: 10px 0; }
+.workspace-help-dialog summary { cursor: pointer; font-weight: 600; }
+.workspace-help-dialog details p { margin-top: 8px; }
+.tutorial-shade {
+  position: fixed; z-index: 60; pointer-events: none; border-radius: 7px;
+  outline: 2px solid #bef264; outline-offset: -2px; box-shadow: 0 0 0 150vmax rgb(0 0 0 / 62%);
+}
+[data-theme="light"] .tutorial-shade { outline-color: #2563eb; }
+.tutorial-shade.tutorial-shade-full {
+  inset: 0; background: rgb(0 0 0 / 62%); outline: none; border-radius: 0; box-shadow: none;
+}
+.tutorial-panel {
+  position: fixed; z-index: 61; width: min(21rem, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px); overflow: auto; padding: 13px 15px;
+}
+.tutorial-panel p { margin-top: 5px; }
+.tutorial-panel footer { margin-top: 12px; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; }
+.tutorial-exit, .tutorial-primary { border-radius: 6px; padding: 5px 9px; font-size: 13px; font-weight: 600; }
+.tutorial-exit { border: 1px solid var(--help-border); }
+.tutorial-primary { background: var(--help-accent); color: var(--help-button); }
+.tutorial-primary:hover { filter: brightness(.9); }
+.workspace-help:focus-visible, .workspace-help-dialog :focus-visible, .tutorial-panel :focus-visible {
+  outline: 2px solid currentColor; outline-offset: 2px;
+}
 .workspace-path { font-size: 14px; white-space: nowrap; }
 .workspace-path li { flex-shrink: 0; }
 .workspace-path :is(button, select) { height: 36px; border-radius: 6px; cursor: pointer; }

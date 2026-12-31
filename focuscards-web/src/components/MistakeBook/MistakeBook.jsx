@@ -12,7 +12,7 @@ import MistakeReview from './MistakeReview.jsx';
 
 import WorkspaceLayout from '../WorkspaceLayout.jsx';
 
-export default function MistakeBook({ userId, navigation, initialView = 'inbox', ai }) {
+export default function MistakeBook({ userId, navigation, initialView = 'inbox', ai, tutorialSignal, tutorialRecordId }) {
   const { t } = useTranslation();
   const [view, setView] = useState(initialView);
   const [id, setId] = useState(null);
@@ -26,7 +26,9 @@ export default function MistakeBook({ userId, navigation, initialView = 'inbox',
   const [patternsBusy, setPatternsBusy] = useState(false);
   const [reviewBusy, setReviewBusy] = useState(false);
   const [reviewActive, setReviewActive] = useState(false);
-  const { api, files, capture, list } = useMistakeBook(userId, view, !id && !['library', 'patterns', 'gaps', 'review'].includes(view), filters);
+  const { api, files, capture, list } = useMistakeBook(userId, view,
+    !id && !['library', 'patterns', 'gaps', 'review'].includes(view), filters,
+    recordId => tutorialSignal('capture', recordId));
   const title = { inbox: 'Inbox', archive: 'Archive', all: 'All Records', library: 'Course Library', patterns: 'Patterns', gaps: 'Knowledge Gaps', review: 'Review' }[view];
   const busy = capture.saving || batchBusy || libraryBusy || patternsBusy || reviewBusy;
   const captureWarning = capture.hasDraft && 'Discard your unsaved mistake and leave Mistake Book?';
@@ -61,6 +63,7 @@ export default function MistakeBook({ userId, navigation, initialView = 'inbox',
   }
 
   if (id) return <RecordDetail api={api} id={id} userId={userId} navigation={navigation} ai={ai}
+    tutorialSignal={tutorialSignal}
     captureWarning={captureWarning} listTitle={title} openLibrary={openLibrary} openPattern={openPattern}
     onBack={() => { setReturned(true); setId(null); }} />;
 
@@ -75,7 +78,8 @@ export default function MistakeBook({ userId, navigation, initialView = 'inbox',
           </>}
           <div className={`card-views ${view === 'review' ? '' : 'mt-8'} flex-wrap gap-2`} role="group" aria-label={t("Mistake Book lists")}>
             {[['inbox', 'Inbox'], ['all', 'All Records'], ['archive', 'Archive'], ['library', 'Course Library'], ['patterns', 'Patterns'], ['gaps', 'Knowledge Gaps'], ['review', 'Review']].map(([key, name]) => (
-              <button type="button" key={key} aria-pressed={view === key} autoFocus={returned && view === key}
+              <button type="button" key={key} data-tour={key === 'review' || key === 'inbox' ? `mistake-${key}` : undefined}
+                aria-pressed={view === key} autoFocus={returned && view === key}
                 disabled={busy} onClick={() => switchView(key)}
                 className="rounded-md py-1.5 border border-gray-200 dark:border-gray-700 aria-pressed:bg-blue-100 dark:aria-pressed:bg-gray-700">
                 {name}
@@ -90,7 +94,9 @@ export default function MistakeBook({ userId, navigation, initialView = 'inbox',
               openGap={openKnowledgeGap} openRecord={setId} />
             : view === 'review' ? <MistakeReview userId={userId} files={files} onBusy={setReviewBusy} onActive={setReviewActive} />
             : <MistakeRecordList key={view} {...list} api={api} filters={filters} onSearch={setFilters}
-              view={view} title={t(title)} openRecord={setId} openEvidence={() => openPattern('evidence')}
+              view={view} title={t(title)} tutorialRecordId={tutorialRecordId}
+              openRecord={recordId => { setId(recordId); tutorialSignal('open-record', recordId); }}
+              openEvidence={() => openPattern('evidence')}
               busy={capture.saving} onBatchBusy={setBatchBusy} />}
         </div>
       </main>

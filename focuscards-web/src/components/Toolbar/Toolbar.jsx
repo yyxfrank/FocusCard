@@ -70,6 +70,7 @@ export default function Toolbar({
         {/* Deck selector button + dropdown */}
         <div className="relative" ref={dropdownRef}>
           <button
+            data-tour="deck"
             onClick={() => setDeckDropdownOpen(!deckDropdownOpen)}
             className="flex items-center gap-1.5 px-3 py-1 text-sm rounded-md
                        text-gray-600 dark:text-gray-300
@@ -94,7 +95,7 @@ export default function Toolbar({
           </button>
 
           {deckDropdownOpen && (
-            <div className="absolute top-full left-0 mt-1 w-64 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-50">
+            <div data-tour="deck-options" className="absolute top-full left-0 mt-1 w-64 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg z-50">
               {/* Deck list */}
               <div className="max-h-48 overflow-y-auto">
                 {decks.length === 0 ? (
@@ -173,6 +174,7 @@ export default function Toolbar({
       {/* ── Center: Actions ───────────────────────────────────────── */}
       <div className="flex flex-wrap items-center gap-1">
         <button
+          data-tour="new-card"
           onClick={onNewCard}
           disabled={!selectedDeckId || saving}
           className="flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-md

@@ -232,7 +232,7 @@ function OccurrenceEditor({ editor, recordRevision, patterns, catalog, courseId,
     <fieldset disabled={busy} className="space-y-3">
       <legend id={heading} className="font-semibold">{voiding ? t("Void mistake instance") : correcting ? t("Correct diagnosis") : t("Mistake instance draft")}</legend>
       {!voiding && <>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div data-tour="diagnosis-fields" className="grid gap-3 sm:grid-cols-2">
           {diagnosisFields.map(renderField)}
         </div>
         <RuleSection optional>
@@ -244,7 +244,7 @@ function OccurrenceEditor({ editor, recordRevision, patterns, catalog, courseId,
               onChange={event => setObserved(event.target.value)} />
             <span className="mt-1 block text-xs text-gray-600 dark:text-gray-400">{t("For a historical mistake, enter its original date and time. An empty field uses the record date.")}</span>
           </label>
-          <div><label htmlFor={`${heading}-pattern`} className="block">{t("Primary Pattern")}</label>
+          <div data-tour="primary-pattern"><label htmlFor={`${heading}-pattern`} className="block">{t("Primary Pattern")}</label>
           <select id={`${heading}-pattern`} className={control} value={pattern} onChange={event => {
             setPattern(event.target.value);
             if (event.target.value === 'new' && !title) setTitle(draft.wrong_step.trim().slice(0, 180));
@@ -266,7 +266,8 @@ function OccurrenceEditor({ editor, recordRevision, patterns, catalog, courseId,
       <div className="flex flex-wrap gap-2">
         {voiding ? <button type="submit" className={primary} value="void" disabled={!reason.trim()}>{t("Confirm void")}</button> : <>
           {!correcting && <button type="submit" className={button} value="draft" disabled={!validCitations}>{t("Save mistake instance draft")}</button>}
-          <button type="submit" className={primary} value="confirm" disabled={!canConfirm}>
+          <button type="submit" data-tour={!correcting ? 'confirm-instance' : undefined}
+            className={primary} value="confirm" disabled={!canConfirm}>
             {correcting ? t("Confirm correction") : t("Confirm mistake instance")}
           </button>
         </>}
@@ -277,7 +278,7 @@ function OccurrenceEditor({ editor, recordRevision, patterns, catalog, courseId,
 }
 
 export default function Occurrences({ api, userId, record, disabled, save, finish, feedback, onDirtyChange, openPattern, className,
-  ai, saveAI, needsEvidenceSave, attachmentVersion }) {
+  ai, saveAI, needsEvidenceSave, attachmentVersion, onOpenDiagnosis }) {
   const { t } = useTranslation();
   const library = useMemo(() => createMistakeLibraryApi(supabase, userId), [userId]);
   const files = useMemo(() => createMistakeFilesApi(supabase, userId), [userId]);
@@ -383,9 +384,10 @@ export default function Occurrences({ api, userId, record, disabled, save, finis
   return <section className={`${className} space-y-3`} aria-labelledby="error-occurrences-heading">
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h2 id="error-occurrences-heading" className="font-semibold">{t("Mistake instances")}</h2>
-      <button type="button" className={button} disabled={locked || !!editor || !!membershipEditor} onClick={() => {
+      <button type="button" data-tour="add-instance" className={button} disabled={locked || !!editor || !!membershipEditor} onClick={() => {
         if (items.length && !window.confirm(t("Add a separate mistake instance? Use Correct diagnosis to edit an existing one."))) return;
         setEditor({ id: crypto.randomUUID(), mode: 'draft' });
+        onOpenDiagnosis?.();
       }}>{items.length ? t("Add separate mistake instance") : t("Add mistake instance")}</button>
     </header>
     {ai && <AIDiagnosis key={record.id} record={record} items={items} ai={ai} fieldLabels={[...diagnosisFields, ...ruleFields]}
@@ -458,9 +460,10 @@ export default function Occurrences({ api, userId, record, disabled, save, finis
           </div>
         </form>}
         {!item.voided_at && <div className="flex flex-wrap gap-2">
-          <button type="button" className={button} disabled={locked || !!editor} onClick={() => setEditor({
-            id: item.id, item, mode: item.confirmed_at ? 'correct' : 'draft',
-          })}>{item.confirmed_at ? t("Correct diagnosis") : t("Edit mistake instance draft")}</button>
+          <button type="button" className={button} disabled={locked || !!editor} onClick={() => {
+            setEditor({ id: item.id, item, mode: item.confirmed_at ? 'correct' : 'draft' });
+            if (!item.confirmed_at) onOpenDiagnosis?.();
+          }}>{item.confirmed_at ? t("Correct diagnosis") : t("Edit mistake instance draft")}</button>
           <button type="button" className={button} disabled={locked || !!editor}
             onClick={() => setEditor({ id: item.id, item, mode: 'void' })}>{item.confirmed_at ? t("Void mistake instance") : t("Discard draft")}</button>
           {item.confirmed_at && <button type="button" className={button}
@@ -488,7 +491,8 @@ export default function Occurrences({ api, userId, record, disabled, save, finis
         }
       }} />}
     <div className="flex flex-wrap items-center gap-3">
-      <button type="button" className={primary} disabled={locked || !!editor || !canFinish} onClick={() => void finish()}>{t("Finish")}</button>
+      <button type="button" data-tour="finish-record" className={primary}
+        disabled={locked || !!editor || !canFinish} onClick={() => void finish()}>{t("Finish")}</button>
       {!hasConfirmed ? <p>{t("Confirm a mistake instance to finish this record.")}</p>
         : !record.kind ? <p>{t("Choose a record type before finishing.")}</p>
           : hasDrafts ? <p>{t("Confirm or discard the remaining drafts before finishing.")}</p>

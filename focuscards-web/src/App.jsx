@@ -13,6 +13,8 @@ import { supabase } from './lib/supabase.js';
 import { splitCodeExample } from './utils/codeExample.js';
 import { AI_PROVIDERS, initialAISettings } from './lib/aiAssistant.js';
 import { useAIAnswer } from './hooks/useAIAnswer.js';
+import { useTutorial } from './hooks/useTutorial.js';
+import TutorialOverlay from './components/Tutorial/TutorialOverlay.jsx';
 import './index.css';
 
 const mistakeBookEnabled = import.meta.env.VITE_MISTAKE_BOOK_ENABLED === 'true';
@@ -36,6 +38,7 @@ function MistakeBookUnavailable({ navigation }) {
 
 function App({ user, accountBar }) {
   const { t, language } = useTranslation();
+  const { tour, replay, signal: tutorialSignal, exit: exitTutorial } = useTutorial(user.id, mistakeBookEnabled);
   const {
     error: dbError,
     fetchDecks,
@@ -145,7 +148,8 @@ function App({ user, accountBar }) {
     setSelectedDeckName(name);
     setBrowsing(false);
     setFeedback(null);
-  }, [saving, dirty, selectedDeckId, cancelAI, t]);
+    tutorialSignal('deck');
+  }, [saving, dirty, selectedDeckId, cancelAI, t, tutorialSignal]);
 
   // ── Deck creation ────────────────────────────────────────────────
   const handleCreateDeck = useCallback(
@@ -163,11 +167,12 @@ function App({ user, accountBar }) {
         setDecks((prev) => [deck, ...(prev ?? []).filter((item) => item.id !== deck.id)]);
         setSelectedDeckId(deck.id);
         setSelectedDeckName(deck.name);
+        tutorialSignal('deck');
         setFeedback({ type: 'success', message: `Deck "${deck.name}" created` });
         setTimeout(() => setFeedback(null), 2500);
       }
     },
-    [createDeck, saving, dirty, cancelAI, t],
+    [createDeck, saving, dirty, cancelAI, t, tutorialSignal],
   );
 
   // ── Deck deletion ────────────────────────────────────────────────
@@ -322,6 +327,7 @@ function App({ user, accountBar }) {
     setSaving(false);
 
     if (result) {
+      if (!editingCardId) tutorialSignal('save-card', result);
       setFront('');
       setBack('');
       setEditingCardId(null);
@@ -333,7 +339,7 @@ function App({ user, accountBar }) {
     } else {
       setFeedback({ type: 'error', message: 'Failed to save card' });
     }
-  }, [selectedDeckId, front, back, saving, editingCardId, createCard, updateCard, dbError, aiBusy]);
+  }, [selectedDeckId, front, back, saving, editingCardId, createCard, updateCard, dbError, aiBusy, tutorialSignal]);
 
   // ── Keyboard listener: Cmd+Enter / Ctrl+Enter ───────────────────
   useEffect(() => {
@@ -363,14 +369,18 @@ function App({ user, accountBar }) {
     setEditingCardId(null);
     setDirty(false);
     setFeedback(null);
-  }, [selectedDeckId, dirty, aiBusy, saving]);
+    tutorialSignal('new-card');
+  }, [selectedDeckId, dirty, aiBusy, saving, tutorialSignal]);
 
   // ── Render ───────────────────────────────────────────────────────
   const navigation = {
     workspace: reviewing ? 'cards' : workspace,
     cardView: reviewing ? 'review' : browsing ? 'browse' : 'editor',
     enabled: mistakeBookEnabled, hasDeck: Boolean(selectedDeckId),
-    saving, onNavigate: navigate, accountBar,
+    saving, onNavigate: navigate, accountBar, replayTutorial: replay,
+    tutorialOverlay: tour && <TutorialOverlay key={tour.step} tour={tour} workspace={workspace}
+      editorOpen={editorOpen} hasDeck={Boolean(selectedDeckId)}
+      onContinue={() => tutorialSignal('continue', tour.step)} onExit={exitTutorial} />,
   };
 
   if (workspace === 'mistake-book') return (
@@ -378,6 +388,7 @@ function App({ user, accountBar }) {
       <p className="p-6 text-sm" role="status">{t("Loading Mistake Book…")}</p>
     </WorkspaceLayout>}>
       <MistakeBook userId={user.id} navigation={navigation} initialView={mistakeView}
+        tutorialSignal={tutorialSignal} tutorialRecordId={tour?.recordId}
         ai={{ settings: aiSettings, consent: mistakeAIConsent,
           openSettings: () => { setProfilePanel('ai'); navigate('profile'); } }} />
     </Suspense>
@@ -459,11 +470,12 @@ function App({ user, accountBar }) {
                 aiConfigured={Boolean(aiSettings.providers[aiSettings.provider].apiKey)}
                 onGenerateAI={handleGenerateAI}
                 onOpenAISettings={() => { setProfilePanel('ai'); navigate('profile'); }}
+                onTutorialSave={tour?.step === 'save-card' ? handleSaveCard : undefined}
               />
             </section>
 
-            <section className="flex-1 flex flex-col">
-              <PreviewPane front={front} back={back} />
+            <section data-tour="card-preview" className="flex-1 flex flex-col">
+              <PreviewPane front={tour?.card?.front ?? front} back={tour?.card?.back ?? back} />
             </section>
           </>
         )}

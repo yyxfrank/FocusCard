@@ -108,6 +108,7 @@ tests/browser/*
 !tests/browser/mistake-knowledge-gaps.mjs
 !tests/browser/mistake-review.mjs
 !tests/browser/mistake-ai.mjs
+!tests/browser/tutorial.mjs
 
 screenshots/*
 

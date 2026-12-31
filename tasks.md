@@ -1542,6 +1542,24 @@ Flashcards remain available.
 
 ------------------------------------------------------------------------
 
+### Interactive onboarding and Help Center
+
+**Status: AWAITING USER VERIFICATION**
+
+Implemented the bilingual Web spotlight tutorial and the authenticated Help Center
+from [Tutorial_Specification.md](Tutorial_Specification.md). The walkthrough uses
+the existing Mistake Book and Flashcard forms, waits for successful saves, and
+shows the saved card in the editor preview. The Help Center offers replay.
+
+[Migration 028](supabase/migrations/202612310028_tutorial_progress.sql) adds
+owner-scoped tutorial progress, initializes new accounts, and marks existing
+accounts dismissed. Enable `VITE_MISTAKE_BOOK_ENABLED` for the full walkthrough.
+Web lint and the production build passed. A focused PGlite check passed for
+backfill, new-account initialization, and owner isolation. The Edge browser
+checks for the tutorial, Inbox, and image capture passed with the local
+database fixture. Hosted signup and the two workflows still need acceptance
+on a test Supabase project after applying the migration.
+
 ## 4. Global definition of done
 
 A task is `DONE` only when:

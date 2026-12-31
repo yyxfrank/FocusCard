@@ -78,14 +78,15 @@ export async function startApp(t, { enabled = true, openAI } = {}) {
     await tx.query("select set_config('request.jwt.claim.sub', $1, true), set_config('storage.test_operation', $2, true)", [id, operation]);
     return work(tx);
   });
-  async function addAccount(name) {
+  async function addAccount(name, { fresh = false } = {}) {
     const id = crypto.randomUUID();
     await db.query('insert into auth.users values ($1, $2)', [id, { username: name }]);
+    if (!fresh) await db.query("update tutorial_progress set status = 'dismissed' where user_id = $1", [id]);
     const exp = Math.floor(Date.now() / 1000) + 3600;
     const payload = Buffer.from(JSON.stringify({ sub: id, exp })).toString('base64url');
     const session = {
       user: { id, created_at: new Date().toISOString(), email: name + '@example.com', user_metadata: { username: name } }, expires_at: exp,
-      access_token: `e30.${payload}.e30`, refresh_token: 'fixture',
+      access_token: `e30.${payload}.e30`, refresh_token: 'fixture', token_type: 'bearer', expires_in: 3600,
     };
     accounts.set(name, session);
     return session;
@@ -114,6 +115,10 @@ export async function startApp(t, { enabled = true, openAI } = {}) {
     await page.route(project + '/**', async route => {
       const request = route.request();
       const url = new URL(request.url());
+      if (url.pathname === '/auth/v1/signup') {
+        const { data: { username } } = request.postDataJSON();
+        return route.fulfill({ json: await addAccount(username, { fresh: true }) });
+      }
       if (url.pathname === '/auth/v1/logout') return route.fulfill({ status: 204 });
       if (url.pathname === '/functions/v1/username-login') {
         const login = accounts.get(request.postDataJSON().username);
@@ -395,7 +400,16 @@ function execute(tx, { pathname, searchParams: params }, body) {
       return tx.query('select * from mb_begin_file_delete($1)', [body.p_id]);
     case '/rest/v1/rpc/mb_finish_file_delete':
       return tx.query('select * from mb_finish_file_delete($1)', [body.p_id]);
+    case '/rest/v1/tutorial_progress': {
+      const match = [params.get('user_id').slice(3), Number(params.get('tutorial_version').slice(3))];
+      return body
+        ? tx.query('update tutorial_progress set status = $3 where user_id = $1 and tutorial_version = $2 returning status',
+          [...match, body.status])
+        : tx.query('select status from tutorial_progress where user_id = $1 and tutorial_version = $2', match);
+    }
     case '/rest/v1/decks':
+      if (body?.name && !params.has('id')) return tx.query('insert into decks(name, daily_review_limit) values ($1, $2) returning *',
+        [body.name, body.daily_review_limit]);
       if (!params.has('id')) return tx.query('select * from decks');
       return body
         ? tx.query('update decks set daily_review_limit = $1 where id = $2 returning id',

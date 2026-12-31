@@ -72,13 +72,13 @@ function useRecordList(api, view, visible, filters) {
   };
 }
 
-export function useMistakeBook(userId, view, showingList, filters) {
+export function useMistakeBook(userId, view, showingList, filters, onCaptured) {
   const api = useMemo(() => createMistakeRecordsApi(supabase, userId), [userId]);
   const inbox = useRecordList(api, 'inbox', showingList && view === 'inbox');
   const all = useRecordList(api, 'all', showingList && view === 'all', filters);
   const archive = useRecordList(api, 'archive', showingList && view === 'archive', filters);
   const list = view === 'inbox' ? inbox : view === 'archive' ? archive : all;
   const files = useMemo(() => createMistakeFilesApi(supabase, userId), [userId]);
-  const capture = useMistakeCapture(api, files, list);
+  const capture = useMistakeCapture(api, files, list, onCaptured);
   return { api, files, list, capture };
 }

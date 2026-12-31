@@ -1,4 +1,5 @@
 import { useTranslation } from "../locale/languageContext.js";
+import HelpCenter from './Tutorial/HelpCenter.jsx';
 const workspaces = [
   ['home', 'Home'],
   ['mistake-book', 'Mistake Book'],
@@ -30,7 +31,7 @@ export default function WorkspaceLayout({ navigation, busy = false, leaveMessage
     onNavigate(destination);
   }
 
-  return <>
+  return <div className="contents">
     <header className="workspace-header">
       <nav aria-label={t("Breadcrumb")}>
         <ol className="workspace-path">
@@ -45,7 +46,7 @@ export default function WorkspaceLayout({ navigation, busy = false, leaveMessage
           <li>
             <Divider />
             <div className="workspace-picker">
-              <select aria-label={t("Switch workspace")} value={workspace} disabled={locked} autoFocus={inCards}
+              <select data-tour="workspace" aria-label={t("Switch workspace")} value={workspace} disabled={locked} autoFocus={inCards}
                 aria-current={!inCards && !inBook ? 'page' : undefined}
                 onChange={event => go(event.target.value)}>
                 {workspaces.map(([id, label]) => (
@@ -63,6 +64,7 @@ export default function WorkspaceLayout({ navigation, busy = false, leaveMessage
             <div className="card-views">
               {cardViews.map(([id, label]) => (
                 <button type="button" key={id} disabled={locked || (id !== current && id !== 'editor' && !hasDeck)}
+                  data-tour={id === 'editor' ? 'card-editor' : undefined}
                   title={id !== current && id !== 'editor' && !hasDeck ? t("Select a deck first") : undefined}
                   aria-current={current === id ? 'page' : undefined} onClick={() => go(id)}>
                   {t(label)}
@@ -72,8 +74,12 @@ export default function WorkspaceLayout({ navigation, busy = false, leaveMessage
           </li>}
         </ol>
       </nav>
-      {accountBar}
+      <div className="workspace-account">
+        {accountBar}
+        <HelpCenter bookEnabled={enabled} replay={navigation.replayTutorial} />
+      </div>
     </header>
     <div className="flex-1 min-h-0 overflow-hidden">{children}</div>
-  </>;
+    {navigation.tutorialOverlay}
+  </div>;
 }

@@ -47,7 +47,7 @@ function Feedback({ value }) {
   </p>;
 }
 
-export default function RecordDetail({ api, id, userId, navigation, captureWarning, listTitle, onBack, openLibrary, openPattern, ai }) {
+export default function RecordDetail({ api, id, userId, navigation, captureWarning, listTitle, onBack, openLibrary, openPattern, ai, tutorialSignal }) {
   const { t } = useTranslation();
   const [record, setRecord] = useState(null);
   const [content, setContent] = useState(null);
@@ -154,7 +154,10 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
       if (signal.aborted) return;
       setRecord(next);
       if (section === 'content') setContent(contentOf(next));
-      else setClassification({});
+      else {
+        setClassification({});
+        tutorialSignal('classify', next);
+      }
       const message = section === 'content' ? 'Draft saved.' : 'Classification saved.';
       setFeedback({ section, message });
     });
@@ -197,6 +200,7 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
       const message = { draft: 'Mistake instance draft saved.', confirm: 'Mistake instance confirmed.',
         correct: 'Diagnosis corrected.', void: 'Mistake instance voided.' }[draft.action];
       setFeedback({ section: 'diagnosis', message });
+      if (draft.action === 'confirm') tutorialSignal('confirm', record);
       return true;
     });
   }
@@ -207,6 +211,7 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
       if (signal.aborted) return;
       setRecord(next);
       setFeedback({ section: 'diagnosis', message: 'Record finished.' });
+      tutorialSignal('finish-record', record.id);
     });
   }
 
@@ -245,9 +250,9 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
     : dirty ? discardMessage : captureWarning;
 
   return <WorkspaceLayout navigation={navigation} busy={writing} bookPage={t("Record Detail")} leaveMessage={leaveMessage}>
-    <main className="h-full overflow-y-auto bg-gray-50 dark:bg-gray-900">
+    <main data-tour-record={id} className="h-full overflow-y-auto bg-gray-50 dark:bg-gray-900">
       <div className="mx-auto max-w-6xl px-4 sm:px-6 py-4 sm:py-5">
-        <button type="button" className="underline underline-offset-4 text-sm disabled:opacity-50"
+        <button type="button" data-tour="record-back" className="underline underline-offset-4 text-sm disabled:opacity-50"
           autoFocus disabled={writing} onClick={() => { if (!dirty || window.confirm(t(discardMessage))) onBack(); }}>{t("Back to {}", t(listTitle))}
         </button>
         <header className="my-3 flex flex-wrap items-center gap-3">
@@ -279,7 +284,7 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
               </time>
               <p dir="auto" className="mt-2 max-h-24 overflow-y-auto text-sm whitespace-pre-wrap wrap-anywhere select-text">{record.captured_text ?? imageCaptureTitle(record)}</p>
             </section>
-            <section className={panel}>
+            <section data-tour="mistake-classification" className={panel}>
               <RecordClassification key={`classification/${taxonomyVersion}`} api={api} record={record} changes={classification} setChanges={setClassification}
                 disabled={busy || conflict} save={() => save('classification')} />
               <Feedback value={feedback?.section === 'classification' ? feedback : null} />
@@ -305,7 +310,7 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
                     ['attempt', 'Original Work', [contentFields[2]]],
                     ['solution', 'Correct Solution', [contentFields[3]]],
                     ['context', 'Other evidence', []]].map(([role, heading, fields]) =>
-                    <div key={role}>
+                    <div key={role} data-tour={role === 'attempt' ? 'original-work' : role === 'solution' ? 'correct-solution' : undefined}>
                       {fields.length > 0 && <h2 className="mb-1 font-semibold">{t(heading)}</h2>}
                       <Attachments userId={userId} recordId={record.id} role={role} version={attachmentVersion}
                         imageOnly={record.captured_text === null} onChanged={refreshAttachmentRevision}
@@ -327,6 +332,7 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
 
             <Occurrences key={`occurrences/${taxonomyVersion}`} api={api} userId={userId} record={record} className={panel}
               disabled={busy || conflict} save={saveOccurrence} finish={finishDiagnosis} onDirtyChange={setOccurrenceDirty}
+              onOpenDiagnosis={() => tutorialSignal('open-diagnosis', record.id)}
               ai={ai && { ...ai, openSettings: () => {
                 if (!leaveMessage || window.confirm(t(leaveMessage))) ai.openSettings();
               } }} saveAI={saveAIDiagnosis} needsEvidenceSave={contentDirty || classificationDirty || attachmentPending}
