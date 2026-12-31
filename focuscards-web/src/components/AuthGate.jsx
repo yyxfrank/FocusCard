@@ -206,7 +206,7 @@ function AuthContent({ children }) {
     type="email" autoComplete="email" required disabled={busy} value={email} onChange={event => { setEmail(event.target.value); setNow(Date.now()); }} /></label>;
   const link = (label, next) => <button className="auth-switch" type="button" disabled={busy} onClick={() => choose(next)}>{t(label)}</button>;
 
-  if (!ready) return <div className={`${themeClass} auth-loading`}><span className="brand-mark">{t("F")}</span><p>{t("INITIALIZING WORKSPACE?")}</p></div>;
+  if (!ready) return <div className={`${themeClass} auth-loading`}><span className="brand-mark">{t("F")}</span><p>{t("INITIALIZING WORKSPACE…")}</p></div>;
   if (verifiedUser && mode === 'signin') return <div key={verifiedUser.id} className={`${themeClass} app-shell flex flex-col h-screen`}>
     {children(verifiedUser, <div className="account-bar">
       <span className="account-identity"><span className="status-dot" />{verifiedUser.email}</span>
@@ -239,14 +239,14 @@ function AuthContent({ children }) {
           <label>{t('Username')}<input name="username" placeholder={t('your_username')} disabled={busy} className="block w-full"
             autoComplete="username" autoCapitalize="none" required minLength={3} maxLength={32} pattern="[A-Za-z0-9_]{3,32}" /></label>
           {mode === 'signup' && <>
-            <p>{t('3?32 letters, digits or underscores. Usernames ignore capitalization.')}</p>
+            <p>{t('3–32 letters, digits or underscores. Usernames ignore capitalization.')}</p>
             {emailInput}
           </>}
           <label>{t('Password')}<input name="password" className="block w-full" type="password" required disabled={busy}
             placeholder={t(mode === 'signup' ? 'At least 6 characters' : 'Enter your password')}
             autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
             minLength={mode === 'signup' ? MIN_PASSWORD_LENGTH : undefined} /></label>
-          <button className="auth-submit" disabled={busy} type="submit">{t(busy ? 'Please wait?' : mode === 'signup' ? 'Create account' : 'Continue')}<span aria-hidden="true">?</span></button>
+          <button className="auth-submit" disabled={busy} type="submit">{t(busy ? 'Please wait…' : mode === 'signup' ? 'Create account' : 'Continue')}<span aria-hidden="true">→</span></button>
           {mode === 'signin' ? <>
             {link('Forgot password?', 'forgot')}
             {link('New here? Create an account', 'signup')}
@@ -258,7 +258,7 @@ function AuthContent({ children }) {
           {notice && <p className="auth-message" role="status">{t(notice)}</p>}
           {emailInput}
           <button className="auth-submit" disabled={busy || (mode === 'verify' && remaining > 0)} type="submit">
-            {busy ? t('Please wait?') : mode === 'forgot' ? t('Send reset email')
+            {busy ? t('Please wait…') : mode === 'forgot' ? t('Send reset email')
               : remaining ? t('Resend in {} s', remaining) : t('Resend verification email')}
           </button>
           {message && <p className="auth-message" role="status">{t(message)}</p>}

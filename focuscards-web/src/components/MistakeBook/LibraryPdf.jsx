@@ -105,7 +105,7 @@ function PdfDialog({ files, doc, startPage, close }) {
       <button type="button" className="underline" onClick={close} autoFocus>{t("Close PDF")}</button>
     </header>
     {failure ? <p role="alert">{t("Could not preview this PDF.")} {blob && t("You can still download the original.")}</p>
-      : !pages ? <p role="status">{t("Loading PDF?")}</p> :
+      : !pages ? <p role="status">{t("Loading PDF…")}</p> :
         <div className="mb-3 flex flex-wrap items-center justify-center gap-3" aria-label={t("PDF pages")}>
           <button type="button" className="underline disabled:opacity-50" disabled={page <= 1} onClick={() => go(page - 1)}>{t("Previous page")}</button>
           <span>{t("Page {} of {}", page, pages)}</span>

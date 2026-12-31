@@ -2,6 +2,32 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { startApp } from './mistake-fixture.mjs';
 
+test('Chinese sign-in keeps the loading translation and button arrow', async t => {
+  const { addAccount, openPage } = await startApp(t, { enabled: false });
+  await addAccount('auth_check');
+  const page = await openPage('/', null, { locale: 'zh-CN' });
+  const login = page.locator('.auth-form button[type="submit"]');
+  await page.getByRole('button', { name: '新用户？创建账号' }).click();
+  await page.getByText('3–32 个字母、数字或下划线。用户名不区分大小写。').waitFor();
+  await page.getByRole('button', { name: '已有账号？登录' }).click();
+  const { promise, resolve } = Promise.withResolvers();
+  try {
+    await page.route('https://fixture.supabase.invalid/functions/v1/username-login', async route => {
+      await promise;
+      await route.fallback();
+    });
+    await page.locator('input[name="username"]').fill('auth_check');
+    await page.locator('input[name="password"]').fill('test-password-1');
+    await login.click();
+    await page.getByRole('button', { name: '请稍候…', exact: true }).waitFor();
+    assert.equal(await login.isDisabled(), true);
+    assert.equal(await login.locator('[aria-hidden="true"]').textContent(), '→');
+  } finally {
+    resolve();
+  }
+  await page.locator('.account-identity').getByText('auth_check@example.com').waitFor();
+});
+
 test('duplicate signup offers sign-in, recovery and a rate-limited resend', async t => {
   const { openPage } = await startApp(t, { enabled: false });
   const page = await openPage();
