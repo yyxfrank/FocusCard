@@ -251,16 +251,25 @@ the handler itself requires a Bearer token and validates it with
 `auth.getUser` **before** reading a supplied API key or contacting a provider.
 Do not replace this with an anonymous or service-role-only handler.
 The standard Edge Function `SUPABASE_URL` and `SUPABASE_ANON_KEY` environment
-variables are sufficient. No AI keys or new database migration are required
-on the server. Never log request bodies or add API keys to VITE_* variables.
+variables are sufficient. Never log request bodies or add API keys to VITE_* variables.
 
-Choose **Profile** in the top-left workspace menu, find **AI 助手**, select a service, enter its API
-key and model, and save. Settings and all provider keys live only in the
-authenticated React App's memory; refreshing, closing the page, signing out
-or changing accounts requires entering the keys again. Keys are not saved in
-Supabase, localStorage or sessionStorage. Each generation forwards the chosen
-key and the front-side question through this Edge Function to the matching
-official provider endpoint. Calls are billed to that user's provider account.
+Apply [the account AI settings migration](migrations/202612310029_account_ai_settings.sql)
+in Staging before deploying the updated Web app. It uses Supabase Vault for
+encrypted key storage and limits both settings RPCs to the authenticated account.
+Keep the Vault and `ai_private` schemas private. [Supabase Vault](https://supabase.com/docs/guides/database/vault)
+
+Under **Profile → AI API**, choose a service and model, then paste a key to save
+and activate that configuration. **Save and enable** also works for typed keys.
+Flashcards and Mistake Book each retain their own service selection, model and
+keys. The signed-in Web app loads these settings into memory. **Clear Key**
+removes the selected credential from the account. Each generation forwards the
+chosen key and question through the existing Edge Function to the provider.
+Calls are billed to that user's provider account.
+
+Verify on Staging with disposable keys and two accounts. Paste a key in each AI
+form, sign out and sign back in, then check both forms and their selected
+models. Sign in as the other user and check that the settings are separate.
+Clear a key and reload to confirm the removal.
 
 With a deck selected, write a question on the front and check AI回答 above the
 back editor to generate once. When checked before writing the question, fill

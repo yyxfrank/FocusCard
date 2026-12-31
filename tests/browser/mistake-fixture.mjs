@@ -52,8 +52,19 @@ export async function startApp(t, { enabled = true, openAI } = {}) {
     grant usage on schema auth to authenticated;
   `);
   await db.exec(await readFile(new URL('../storage-fixture.sql', import.meta.url), 'utf8'));
+  // PGlite stands in for Vault's storage API. Hosted encryption uses the real extension.
+  await db.exec(`
+    create schema vault;
+    create table vault.secrets (id uuid primary key default gen_random_uuid(), secret text not null);
+    create view vault.decrypted_secrets as select id, secret as decrypted_secret from vault.secrets;
+    create function vault.create_secret(text) returns uuid language sql
+      as 'insert into vault.secrets(secret) values ($1) returning id';
+    create function vault.update_secret(uuid, text) returns void language sql
+      as 'update vault.secrets set secret = $2 where id = $1';
+  `);
   for (const name of (await readdir(migrations)).filter(file => file.endsWith('.sql')).sort()) {
-    await db.exec(await readFile(new URL(name, migrations), 'utf8'));
+    const sql = await readFile(new URL(name, migrations), 'utf8');
+    await db.exec(sql.replace('create extension if not exists supabase_vault with schema vault;', ''));
   }
   await db.exec(`insert into storage.buckets(id, file_size_limit, allowed_mime_types)
     values ('mistake-book', 31457280, array['image/png','image/jpeg','image/webp','application/pdf']);
@@ -286,6 +297,11 @@ export async function startApp(t, { enabled = true, openAI } = {}) {
 // persistence, workflow, idempotency and ownership checks under authenticated.
 function execute(tx, { pathname, searchParams: params }, body) {
   switch (pathname) {
+    case '/rest/v1/rpc/get_account_ai_settings':
+      return tx.query('select * from public.get_account_ai_settings($1)', [body.p_user_id]);
+    case '/rest/v1/rpc/save_account_ai_provider':
+      return tx.query('select public.save_account_ai_provider($1, $2, $3, $4, $5, $6) as scalar_result',
+        [body.p_user_id, body.p_feature, body.p_provider, body.p_model, body.p_api_key, body.p_activate]);
     case '/rest/v1/rpc/mb_ai_context':
       return tx.query('select mb_ai_context($1,$2) as scalar_result', [body.p_record, body.p_occurrence]);
     case '/rest/v1/rpc/mb_review_history':

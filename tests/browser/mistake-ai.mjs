@@ -47,15 +47,18 @@ test('Mistake Book tests OpenAI, reviews a multimodal draft, and saves only appr
   await page.locator('#ai-api-key').fill(apiKey);
   const mistakeSettings = page.getByRole('form', { name: 'Mistake Book AI' });
   await button(mistakeSettings, 'Use Flashcard AI settings').click();
+  await mistakeSettings.getByText('Flashcard AI settings applied to Mistake Book.').waitFor();
   assert.equal(await page.locator('#mistake-ai-api-key').inputValue(), apiKey);
   assert.equal(await page.locator('#mistake-ai-api-key').getAttribute('type'), 'password');
   await mistakeSettings.getByRole('combobox').selectOption('gemini');
   await mistakeSettings.getByRole('textbox', { name: 'Model name' }).fill('custom-gemini-model');
   await page.locator('#mistake-ai-api-key').fill('gemini-key-for-test');
   await button(mistakeSettings, 'Save and enable').click();
+  await mistakeSettings.getByText('AI settings saved to your account.').waitFor();
   assert.equal(await button(mistakeSettings, 'Test Connection').isEnabled(), true);
   assert.equal(await page.locator('#ai-api-key').inputValue(), apiKey);
   await button(mistakeSettings, 'Use Flashcard AI settings').click();
+  await mistakeSettings.getByText('Flashcard AI settings applied to Mistake Book.').waitFor();
   await button(mistakeSettings, 'Test Connection').click();
   await page.getByText('Connection, image input and JSON output verified.').waitFor();
   const workspace = page.getByRole('combobox', { name: 'Switch workspace', exact: true });
@@ -93,6 +96,7 @@ test('Mistake Book tests OpenAI, reviews a multimodal draft, and saves only appr
   await button(page, 'AI API').click();
   await mistakeSettings.getByRole('combobox').selectOption('gemini');
   await button(mistakeSettings, 'Save and enable').click();
+  await mistakeSettings.getByText('AI settings saved to your account.').waitFor();
   await workspace.selectOption({ label: 'Mistake Book' });
   await button(page, 'All Records').click();
   await page.getByRole('button', { name: /Check the force direction/ }).click();
@@ -110,5 +114,76 @@ test('Mistake Book tests OpenAI, reviews a multimodal draft, and saves only appr
   await button(page, 'All Records').click();
   await page.getByRole('button', { name: /Check the force direction/ }).click();
   await page.getByText('Edited: verify the reference axis.', { exact: true }).waitFor();
-  await page.getByText('Set an API key in AI Settings to analyze this mistake.').waitFor();
+  await page.getByText('Gemini evidence scope · 1 selected images').waitFor();
+});
+
+test('pasting saves each AI configuration across sign-in and clearing removes only that key', { timeout: 60_000 }, async t => {
+  const { db, addAccount, openPage } = await startApp(t);
+  const account = await addAccount('saved_ai');
+  const other = await addAccount('other_ai');
+  const page = await openPage('/?view=profile', account);
+  const flash = page.getByRole('form', { name: 'Flashcard AI' });
+  const mistakes = page.getByRole('form', { name: 'Mistake Book AI' });
+  const flashKey = flash.locator('#ai-api-key');
+  const mistakeKey = mistakes.locator('#mistake-ai-api-key');
+  const flashValue = 'fake-flashcard-key';
+  const mistakeValue = 'fake-mistake-key';
+  const paste = (field, value) => field.evaluate((element, text) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', text);
+    element.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }));
+  }, value);
+  const saved = form => form.getByText('AI settings saved to your account.').waitFor();
+
+  await button(page, 'AI API').click();
+  await flash.getByRole('combobox').selectOption('gemini');
+  await flash.getByRole('textbox', { name: 'Model name' }).fill('custom-flash-model');
+  await paste(flashKey, ' ' + flashValue + '\n');
+  await saved(flash);
+  await mistakes.getByRole('combobox').selectOption('deepseek');
+  await paste(mistakeKey, mistakeValue);
+  await saved(mistakes);
+  assert.equal(await page.evaluate(value => Object.values(localStorage).some(entry => entry.includes(value)), flashValue), false);
+
+  await assert.rejects(db.transaction(async tx => {
+    await tx.exec('set local role authenticated');
+    await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [other.user.id]);
+    return tx.query('select * from public.get_account_ai_settings($1)', [account.user.id]);
+  }), { code: '42501' });
+  await assert.rejects(db.transaction(async tx => {
+    await tx.exec('set local role authenticated');
+    await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [other.user.id]);
+    return tx.query("select public.save_account_ai_provider($1, 'flashcards', 'gemini', null, '', false)", [account.user.id]);
+  }), { code: '42501' });
+  await assert.rejects(db.transaction(async tx => {
+    await tx.exec('set local role anon');
+    return tx.query('select * from public.get_account_ai_settings($1)', [account.user.id]);
+  }), { code: '42501' });
+
+  await button(page, 'Sign out').click();
+  await page.getByLabel('Username').fill('saved_ai');
+  await page.getByLabel('Password').fill('fixture-password');
+  await button(page, 'Continue').click();
+  const workspace = page.getByRole('combobox', { name: 'Switch workspace', exact: true });
+  await workspace.selectOption('profile');
+  await button(page, 'AI API').click();
+  assert.equal(await flash.getByRole('combobox').inputValue(), 'gemini');
+  assert.equal(await flash.getByRole('textbox', { name: 'Model name' }).inputValue(), 'custom-flash-model');
+  assert.equal(await flashKey.getAttribute('type'), 'password');
+  assert.equal(await flashKey.inputValue(), flashValue);
+  assert.equal(await mistakes.getByRole('combobox').inputValue(), 'deepseek');
+  assert.equal(await mistakeKey.inputValue(), mistakeValue);
+
+  await button(flash, 'Clear key').click();
+  await flash.getByText("The provider's API key was cleared.").waitFor();
+  const { rows } = await db.transaction(async tx => {
+    await tx.exec('set local role authenticated');
+    await tx.query("select set_config('request.jwt.claim.sub', $1, true)", [account.user.id]);
+    return tx.query('select feature, api_key from public.get_account_ai_settings($1)', [account.user.id]);
+  });
+  assert.equal(rows.find(row => row.feature === 'flashcards').api_key, null);
+  assert.equal(rows.find(row => row.feature === 'mistakes').api_key, mistakeValue);
+  assert.equal((await db.query('select id from vault.secrets')).rows.length, 1);
+  await db.query('delete from auth.users where id = $1', [account.user.id]);
+  assert.equal((await db.query('select id from vault.secrets')).rows.length, 0);
 });

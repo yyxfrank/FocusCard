@@ -13,7 +13,7 @@ const formatDate = (value, language) => value && !Number.isNaN(new Date(value).g
 const panels = [['account', 'Account'], ['ai', 'AI API'], ['mistakes', 'Mistake Profile'], ['cards', 'Flashcard Profile']];
 
 export default function UserProfile({ user, mistakeBookEnabled, panel, onChangePanel, accountMessage,
-  onOpenEditor, onDeckAction, onOverviewLoaded, aiSettings, onSaveAISettings }) {
+  onOpenEditor, onDeckAction, onOverviewLoaded, accountAI }) {
   const { t, language } = useTranslation();
   const [overview, setOverview] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -88,7 +88,13 @@ export default function UserProfile({ user, mistakeBookEnabled, panel, onChangeP
       </div>
       {panel === 'account' && <AccountSecurity user={user} callbackMessage={accountMessage} />}
       <div hidden={panel !== 'ai'}>
-        <AISettings settings={aiSettings} onSave={onSaveAISettings} mistakeBookEnabled={mistakeBookEnabled} />
+        {accountAI.status === 'ready' ? <AISettings settings={accountAI.settings} onSave={accountAI.save}
+          mistakeBookEnabled={mistakeBookEnabled} /> : <section className="profile-ai-settings">
+          {accountAI.status === 'loading' ? <p role="status">{t('Loading saved AI settings…')}</p> : <>
+            <p role="alert">{t('Could not load your saved AI settings.')}</p>
+            <button className="ai-secondary-button" type="button" onClick={accountAI.retry}>{t('Retry')}</button>
+          </>}
+        </section>}
       </div>
       {mistakeBookEnabled && panel === 'mistakes' && <MistakeProfile userId={user.id} />}
       {showCards && <FlashcardProfile overview={overview} loading={loading} error={error} load={load}

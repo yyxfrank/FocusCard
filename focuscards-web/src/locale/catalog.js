@@ -115,7 +115,6 @@ export const en = {
   "AI回答已填入反面。请核对内容，可以继续编辑后保存。": "The AI answer was added to the back. Review or edit it before saving.",
   "API 服务": "AI provider",
   "API 设置 ↗": "API settings ↗",
-  "Key 仅保留在本次页面，刷新或退出登录后需要重新填写。生成时，正面内容与 Key 会经本站服务转发给所选 AI 服务；调用费用由该服务从你的账户扣除。": "The key stays in this page until you reload or sign out. The app sends your question and key to your chosen AI provider when generating an answer. Provider charges apply to your account."
 };
 
 export const zh = {
@@ -208,7 +207,12 @@ export const zh = {
   "Set an API key in AI Settings to analyze this mistake.": "请在 AI 设置中填写 API 密钥。",
   "Flashcard AI settings applied to Mistake Book.": "已将上方闪卡配置应用到错题本。",
   "Mistake Book AI settings saved.": "已保存错题本 AI 配置。",
-  "Mistake Book keys stay in this page session. Connection tests and diagnoses may incur API charges.": "错题本的 API 密钥仅保留在当前页面。测试连接和诊断可能产生 API 费用。",
+  "Pasting a key saves this configuration to your account. Generating answers may incur API charges.": "粘贴 API Key 后会自动保存当前配置到你的账号。生成回答可能产生 API 费用。",
+  "Pasting a key saves this configuration to your account. Connection tests and diagnoses may incur API charges.": "粘贴 API Key 后会自动保存当前配置到你的账号。测试连接和诊断可能产生 API 费用。",
+  "Loading saved AI settings…": "正在加载已保存的 AI 设置…",
+  "Could not load your saved AI settings.": "无法加载账号里的 AI 设置。",
+  "AI settings saved to your account.": "AI 设置已保存到你的账号。",
+  "Could not save AI settings to your account. Try again.": "无法将 AI 设置保存到你的账号，请重试。",
   "Mistake Book model": "错题诊断模型",
   "Mistake Book uses your OpenAI API account. Connection tests and diagnoses may incur API charges. ChatGPT subscriptions do not provide API credits.": "错题本使用你的 OpenAI API 账户。测试连接和生成诊断可能产生 API 费用。ChatGPT 订阅不包含 API 额度。",
   "Test Connection": "测试连接",

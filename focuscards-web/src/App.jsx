@@ -11,7 +11,8 @@ import HomeDashboard from './components/HomeDashboard.jsx';
 import { useSupabase } from './hooks/useSupabase.js';
 import { supabase } from './lib/supabase.js';
 import { splitCodeExample } from './utils/codeExample.js';
-import { AI_PROVIDERS, initialAISettings } from './lib/aiAssistant.js';
+import { AI_PROVIDERS } from './lib/aiAssistant.js';
+import { useAccountAISettings } from './hooks/useAccountAISettings.js';
 import { useAIAnswer } from './hooks/useAIAnswer.js';
 import { useTutorial } from './hooks/useTutorial.js';
 import TutorialOverlay from './components/Tutorial/TutorialOverlay.jsx';
@@ -83,8 +84,8 @@ function App({ user, accountBar, accountMessage }) {
 
   // ── Transient UI feedback states ─────────────────────────────────
   const [feedback, setFeedback] = useState(null); // { type: 'success'|'error'|'validation', message }
-  // Credentials intentionally live only in this authenticated App instance.
-  const [aiSettings, setAISettings] = useState(initialAISettings);
+  const accountAI = useAccountAISettings(user.id);
+  const aiSettings = accountAI.settings;
   const mistakeAIConsent = useRef(new Set());
   const applyAIAnswer = useCallback((answer) => { setBack(answer); setDirty(true); }, []);
   const editorOpen = workspace === 'cards' && !browsing && !reviewing;
@@ -400,7 +401,7 @@ function App({ user, accountBar, accountMessage }) {
   if (profileOpen) return <WorkspaceLayout navigation={navigation}>
     <UserProfile user={user} mistakeBookEnabled={mistakeBookEnabled} accountMessage={accountMessage}
       panel={profilePanel} onChangePanel={setProfilePanel} onOpenEditor={openEditor}
-      aiSettings={aiSettings} onSaveAISettings={setAISettings}
+      accountAI={accountAI}
       onDeckAction={handleProfileDeckAction} onOverviewLoaded={handleOverviewLoaded} />
   </WorkspaceLayout>;
 
