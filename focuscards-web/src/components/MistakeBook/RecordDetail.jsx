@@ -88,7 +88,9 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
       } else if (error?.code === 'P0001' && ['Record revision conflict', 'Occurrence revision conflict'].includes(error.message)) {
         setConflict(true);
       } else {
-        const message = action === 'archive'
+        const message = action === 'delete'
+          ? 'Couldn’t confirm record deletion. Try again.'
+          : action === 'archive'
           ? 'Couldn’t confirm this archive change. Reload the record or try again.'
           : action === 'academic'
           ? 'Couldn’t save the academic context. Your selection is still here. Try saving again.'
@@ -101,7 +103,8 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
               ? 'Enter a valid date and time for the original mistake.'
               : 'Couldn’t save the diagnosis. Check the fields and try again.'
           : 'Couldn’t confirm the save. Your edits are still here. Try saving again.';
-        const section = ['occurrence', 'finish', 'ai-diagnosis'].includes(action) ? 'diagnosis'
+        const section = action === 'delete' ? 'delete'
+          : ['occurrence', 'finish', 'ai-diagnosis'].includes(action) ? 'diagnosis'
           : action === 'academic' ? 'academic' : ['content', 'archive'].includes(action) ? 'content' : 'classification';
         setFeedback({ section, error: true, message });
       }
@@ -177,6 +180,15 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
     });
   }
 
+  function deleteRecord() {
+    if (busy || conflict || attachmentPending) return;
+    if (!window.confirm(t('Permanently delete this mistake, its attachments, diagnosis and individual review history? This cannot be undone.'))) return;
+    return perform('delete', async signal => {
+      await api.deleteRecord(record, signal);
+      if (!signal.aborted) onBack();
+    });
+  }
+
   function saveOccurrence(draft) {
     return perform('occurrence', async signal => {
       const next = await api.writeOccurrence(record, draft, signal);
@@ -245,7 +257,10 @@ export default function RecordDetail({ api, id, userId, navigation, captureWarni
             onClick={changeArchive} disabled={busy || conflict}>
             {record.archived_at ? t("Restore record") : t("Archive record")}
           </button>}
+          {record && <button type="button" className="text-sm text-red-700 underline disabled:opacity-50 dark:text-red-300"
+            onClick={deleteRecord} disabled={busy || conflict || attachmentPending}>{t("Delete record")}</button>}
         </header>
+        <Feedback value={feedback?.section === 'delete' ? feedback : null} />
 
         {(conflict || loadFailed) && <div className={`${panel} mb-4`}>
           {conflict && <p ref={conflictHeading} tabIndex={-1} role="alert">{t("This record changed since you opened it. Your edits are still below. Copy any changes you want to keep, then reload the saved version.")}</p>}

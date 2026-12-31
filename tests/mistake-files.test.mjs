@@ -1568,6 +1568,57 @@ test('Mistake Book private file lifecycle and Storage rules', async t => {
     assert.deepEqual(await sql('select previous_pattern_id, new_pattern_id from mb_pattern_membership_history where occurrence_id = $1',
       [independent]), [{ previous_pattern_id: null, new_pattern_id: assigned.id }]);
   });
+
+  await t.test('record deletion is owner scoped and retryable and sends its attachments through Storage cleanup', async () => {
+    await db.exec('reset role');
+    await db.exec(await readFile(new URL('202612310027_mistake_record_delete.sql', migrations), 'utf8'));
+    const [record] = await sql(`select r.id, r.revision from mb_records r
+      where r.user_id = $1 and r.published_at is not null and exists (
+        select 1 from mb_files f where f.user_id = r.user_id and f.record_id = r.id and f.state = 'ready'
+      ) limit 1`, [alice]);
+    assert.ok(record);
+    const remove = revision => sql('select mb_delete_record($1,$2) as id', [record.id, revision]);
+    await as(bob);
+    await assert.rejects(remove(record.revision), /Record not found/);
+    assert.deepEqual(await sql('select * from mb_deleted_record_files()'), []);
+    await as(alice);
+    const files = await sql(`select id, object_key from mb_files where record_id = $1 and state = 'ready'
+      and not exists (select 1 from mb_documents d where d.user_id = mb_files.user_id and d.file_id = mb_files.id)`, [record.id]);
+    assert.ok(files.length);
+    await assert.rejects(remove(record.revision + 1), /Record revision conflict/);
+    assert.deepEqual(await remove(record.revision), [{ id: record.id }]);
+    assert.deepEqual(await remove(record.revision), [{ id: record.id }]);
+    assert.deepEqual(await sql('select id from mb_records where id = $1', [record.id]), []);
+    await assert.rejects(sql('select mb_create_record($1,$2)', [record.id, 'Capture retry']), /capture was deleted/i);
+    for (const { id, object_key } of files) {
+      const pending = await sql('select * from mb_deleted_record_files()');
+      assert.ok(pending.some(file => file.id === id));
+      await as(alice, 'object.delete_many');
+      await sql("delete from storage.objects where bucket_id = 'mistake-book' and name = $1", [object_key]);
+      assert.equal((await command('finish_file_delete', id)).state, 'deleted');
+      assert.equal((await sql('select * from mb_deleted_record_files()')).some(file => file.id === id), false);
+    }
+
+    await db.exec('reset role');
+    const [example] = await sql(`select r.id as record_id, r.revision as record_revision, o.id as occurrence_id,
+      o.revision as occurrence_revision, o.pattern_id from mb_occurrences o
+      join mb_records r on (r.user_id, r.id) = (o.user_id, o.record_id)
+      join mb_patterns p on (p.user_id, p.id) = (o.user_id, o.pattern_id)
+      where r.user_id = $1 and p.title = 'Later Pattern assignment'`, [alice]);
+    const snapshotInput = { example_id: example.occurrence_id, example_revision: example.occurrence_revision,
+      example_record_revision: example.record_revision, answer: 'Evidence belonging to the deleted record' };
+    const session = randomUUID();
+    for (const [kind, target] of [['pattern', example.pattern_id], ['occurrence', example.occurrence_id]]) {
+      await sql(`insert into mb_review_attempts
+        (user_id, request_id, session_id, kind, target_id, attempt_no, mode, rating, submitted_at, input, result)
+        values ($1,$2,$3,$4,$5,1,'practice','Familiar',now(),$6,'{}')`, [alice, randomUUID(), session, kind, target, snapshotInput]);
+    }
+    await as(alice);
+    await sql('select mb_delete_record($1,$2)', [example.record_id, example.record_revision]);
+    assert.deepEqual(await sql('select kind, rating, material, input from mb_review_attempts where session_id = $1', [session]),
+      [{ kind: 'pattern', rating: 'Familiar', material: { record_deleted: true }, input: {} }]);
+    assert.deepEqual(await sql('select id from mb_patterns where id = $1', [example.pattern_id]), [{ id: example.pattern_id }]);
+  });
 });
 
 test('attachment validation applies the image and PDF limits before upload', () => {

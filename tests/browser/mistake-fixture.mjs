@@ -367,6 +367,10 @@ function execute(tx, { pathname, searchParams: params }, body) {
       return tx.query('select * from mb_files where id = $1', [params.get('id').slice(3)]);
     case '/rest/v1/rpc/mb_record_attachments':
       return tx.query('select * from mb_record_attachments($1)', [body.p_record_id]);
+    case '/rest/v1/rpc/mb_deleted_record_files':
+      return tx.query('select * from mb_deleted_record_files()');
+    case '/rest/v1/rpc/mb_delete_record':
+      return tx.query('select mb_delete_record($1,$2) as scalar_result', [body.p_id, body.p_expected_revision]);
     case '/rest/v1/rpc/mb_cancel_image_intent':
       return tx.query('select mb_cancel_image_intent($1) as scalar_result', [body.p_id]);
     case '/rest/v1/rpc/mb_create_image_capture':

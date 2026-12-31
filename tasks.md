@@ -111,7 +111,7 @@ S5.2 are implemented locally and await user verification.
 
 **Current Web setup.** Enable `VITE_MISTAKE_BOOK_ENABLED=true` and
 restart Vite or rebuild. The full workflow uses the ordered
-[Supabase migrations](supabase/migrations) through `202612310026`,
+[Supabase migrations](supabase/migrations) through `202612310027`,
 configured private Storage and the `mistake-file-download`,
 `mistake-review` and `mistake-ai` Edge Functions. Hosted deployment is
 tracked separately from code completion.
@@ -374,6 +374,18 @@ retrieve.
 -   Extend the basic All Records list with archive access and search.
 -   Implement reversible archive/unarchive. Archive is not permanent
     deletion and must preserve evidence/history.
+-   Record Detail also offers permanent deletion after explicit user
+    confirmation. Migration
+    [027](supabase/migrations/202612310027_mistake_record_delete.sql)
+    deletes the owned record and its diagnosis and independent review
+    data. Shared Library documents and Patterns stay available. Pattern
+    ratings remain with the deleted evidence removed. Attachment bytes
+    are removed through the existing private Storage cleanup flow.
+    Local verification passed 30 tests with
+    `node --test tests/mistake-files.test.mjs` and two Edge tests with
+    `node --test --test-concurrency=1 --test-name-pattern '^(deleting a record|Quick Capture and Record Detail keep Original Work)' tests/browser/mistake-image-capture.mjs`.
+    The browser tests covered confirmation cancellation and retry after a
+    Storage failure. Hosted migration and acceptance remain pending.
 -   Implement server-side search over available record fields: capture
     text, note, question description, reasoning, source text, date,
     subject, topic, type/reason and tags.

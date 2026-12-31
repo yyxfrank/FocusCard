@@ -153,6 +153,15 @@ export function createMistakeRecordsApi(client, userId) {
       return runBatch(query, records, signal);
     },
 
+    async deleteRecord(record, signal) {
+      const query = client.rpc('mb_delete_record', {
+        p_id: record.id, p_expected_revision: record.revision,
+      }).abortSignal(withTimeout(signal));
+      const { data } = await run(query, signal);
+      if (data !== record.id) throw new Error('Invalid record deletion response');
+      return data;
+    },
+
     archive(record, archived, signal) {
       return readRecord(client.rpc('mb_set_record_archived', {
         p_id: record.id, p_expected_revision: record.revision, p_archived: archived,

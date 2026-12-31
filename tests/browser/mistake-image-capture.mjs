@@ -3,6 +3,47 @@ import { test } from 'node:test';
 import { png } from '../local-storage/file-fixtures.mjs';
 import { startApp } from './mistake-fixture.mjs';
 
+test('deleting a record asks for confirmation and removes its stored image', { timeout: 60_000 }, async t => {
+  const { db, addAccount, openPage } = await startApp(t);
+  const owner = await addAccount('delete_record');
+  const page = await openPage('/?view=mistake-book', owner, {
+    expectedUnavailable: ['/storage/v1/object/mistake-book'],
+  });
+  const capture = page.getByRole('textbox', { name: 'Quick capture' });
+  await capture.fill('Mistake to delete');
+  await capture.evaluate((field, bytes) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.items.add(new File([new Uint8Array(bytes)], 'Delete me.png', { type: 'image/png' }));
+    field.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+  }, [...png]);
+  await button(page, 'Remove Delete me.png').waitFor();
+  await button(page, 'Save to Inbox').click();
+  await page.getByRole('button', { name: /Mistake to delete/ }).click();
+  await button(page, 'Preview Delete me.png').waitFor();
+
+  page.once('dialog', dialog => dialog.dismiss());
+  await button(page, 'Delete record').click();
+  assert.equal((await db.query('select id from mb_records')).rows.length, 1);
+
+  await page.route('**/storage/v1/object/mistake-book', route => route.fulfill({
+    status: 503, json: { message: 'Temporary Storage failure' },
+  }), { times: 1 });
+  page.once('dialog', async dialog => {
+    assert.match(dialog.message(), /cannot be undone/);
+    await dialog.accept();
+  });
+  await button(page, 'Delete record').click();
+  await page.getByText(/Your Inbox is empty/).waitFor();
+  assert.equal((await db.query('select id from mb_records')).rows.length, 0);
+  const retry = button(page, 'Retry attachment cleanup');
+  await retry.waitFor();
+  assert.equal((await db.query("select state from mb_files")).rows[0].state, 'deleting');
+  await retry.click();
+  await retry.waitFor({ state: 'hidden' });
+  assert.equal((await db.query("select name from storage.objects where bucket_id = 'mistake-book'")).rows.length, 0);
+  assert.equal((await db.query("select state from mb_files")).rows[0].state, 'deleted');
+});
+
 test('Quick Capture and Record Detail keep Original Work and Correct Solution separate', async t => {
   const { db, addAccount, openPage } = await startApp(t);
   const owner = await addAccount('evidence_owner');

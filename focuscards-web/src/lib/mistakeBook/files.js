@@ -197,6 +197,10 @@ export function createMistakeFilesApi(client, userId, {
       return run(client.rpc('mb_record_attachments', { p_record_id: null }), signal);
     },
 
+    listDeletedRecordFiles(signal) {
+      return run(client.rpc('mb_deleted_record_files'), signal);
+    },
+
     cancelImageIntent(id, signal) {
       return run(client.rpc('mb_cancel_image_intent', { p_id: id }), signal);
     },

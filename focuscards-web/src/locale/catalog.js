@@ -119,6 +119,12 @@ export const en = {
 };
 
 export const zh = {
+  "Delete record": "删除错题",
+  "Permanently delete this mistake, its attachments, diagnosis and individual review history? This cannot be undone.": "永久删除这条错题及其附件、诊断和单题复习历史？此操作无法撤销。",
+  "Couldn’t confirm record deletion. Try again.": "无法确认错题是否已删除，请重试。",
+  "Some attachments from deleted records still need cleanup.": "部分已删除错题的附件仍待清理。",
+  "Retry attachment cleanup": "重试清理附件",
+  "The mistake used in this review was deleted.": "这次复习使用的错题已删除。",
   "Suggested Pattern": "建议的错误模式",
   "Review suggested Pattern": "审阅建议的错误模式",
   "Keep this suggestion for confirmation": "保留此建议，确认错因时再选择",

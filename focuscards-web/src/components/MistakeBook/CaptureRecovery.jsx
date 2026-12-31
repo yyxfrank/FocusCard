@@ -2,6 +2,36 @@ import { useTranslation } from "../../locale/languageContext.js";
 import { useEffect, useState } from 'react';
 import Attachments from './Attachments.jsx';
 
+function DeletedRecordCleanup({ api }) {
+  const { t } = useTranslation();
+  const [pending, setPending] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function clean() {
+      let remaining = false;
+      try {
+        const files = await api.listDeletedRecordFiles(signal);
+        for (const { id } of files) {
+          if (signal.aborted) return;
+          try {
+            const result = await api.recover(id, signal);
+            if (result.state !== 'deleted') remaining = true;
+          } catch { remaining = true; }
+        }
+      } catch { remaining = true; }
+      if (!signal.aborted) setPending(remaining);
+    }
+    void clean();
+    return () => controller.abort();
+  }, [api, attempt]);
+  return pending && <p role="status" className="mt-3 text-sm">
+    {t('Some attachments from deleted records still need cleanup.')} {' '}
+    <button type="button" className="underline" onClick={() => setAttempt(value => value + 1)}>{t('Retry attachment cleanup')}</button>
+  </p>;
+}
+
 export default function CaptureRecovery({ api, userId, version, onRecovered }) {
   const { t } = useTranslation();
   const [groups, setGroups] = useState([]);
@@ -43,8 +73,8 @@ export default function CaptureRecovery({ api, userId, version, onRecovered }) {
     return () => controller.abort();
   }, [api, version, attempt, onRecovered]);
 
-  if (!groups.length && !failed) return null;
-  return <section aria-labelledby="capture-recovery-title" className="mt-4 rounded-lg border border-gray-200 p-3 dark:border-gray-700">
+  return <><DeletedRecordCleanup api={api} />
+    {(groups.length > 0 || failed) && <section aria-labelledby="capture-recovery-title" className="mt-4 rounded-lg border border-gray-200 p-3 dark:border-gray-700">
     <h2 id="capture-recovery-title" className="font-semibold">{t("Pending image uploads")}</h2>
     {failed && <p role="alert" className="text-sm">{t("Couldn’t check for pending uploads.")}</p>}
     <p className="mb-2 text-sm">{t("Choose the original file to resume. Clipboard images need to be saved as files before you can reselect them.")}</p>
@@ -56,5 +86,5 @@ export default function CaptureRecovery({ api, userId, version, onRecovered }) {
       </summary>
       {opened[id] && <Attachments userId={userId} recordId={id} recovery onChanged={onRecovered} />}
     </details>)}
-  </section>;
+  </section>}</>;
 }

@@ -72,10 +72,12 @@ function HistoryEntry({ item, openRecord }) {
           <Schedule value={{ ...value, mastery: 'retained' }} />
         </> : <>
           <Schedule value={value.schedule} />
-          <div><h4 className="font-medium">{t("Submitted answer")}</h4><p className="whitespace-pre-wrap">{value.input.answer}</p></div>
-          {value.input.assessment?.evidence && <div><h4 className="font-medium">{t("Supporting evidence")}</h4>
-            <p className="whitespace-pre-wrap">{value.input.assessment.evidence}</p></div>}
-          <SavedMaterial material={value.material} assessment={value.input.assessment} />
+          {value.material?.record_deleted ? <p>{t("The mistake used in this review was deleted.")}</p> : <>
+            <div><h4 className="font-medium">{t("Submitted answer")}</h4><p className="whitespace-pre-wrap">{value.input.answer}</p></div>
+            {value.input.assessment?.evidence && <div><h4 className="font-medium">{t("Supporting evidence")}</h4>
+              <p className="whitespace-pre-wrap">{value.input.assessment.evidence}</p></div>}
+            <SavedMaterial material={value.material} assessment={value.input.assessment} />
+          </>}
         </>}
       </div>
     </details>
