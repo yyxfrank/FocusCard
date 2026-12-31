@@ -288,7 +288,7 @@ export const zh = {
   "← Folders": "← 文件夹",
   "+ Link course material": "+ 关联课程资料",
   "+ Link existing mistake": "+ 关联已有错题",
-  "3–32 letters, digits or underscores. Usernames ignore capitalization.": "3–32 个字母、数字或下划线。用户名不区分大小写。",
+  "3-32 letters, digits or underscores. Usernames ignore capitalization.": "用户名须为 3-32 个字符，只能包含英文字母、数字或下划线，不区分大小写。",
   "A conceptual knowledge gap that does not necessarily originate from a specific question.": "不一定来自具体题目的知识缺口。",
   "A focused workspace for the things you want to know by heart. Write, review, repeat.": "为想牢记的知识准备的学习空间。记录、复习、重复。",
   "A mistake associated with a specific question or exercise.": "与具体题目或练习相关的错误。",

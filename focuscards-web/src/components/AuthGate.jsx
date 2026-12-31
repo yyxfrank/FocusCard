@@ -239,7 +239,7 @@ function AuthContent({ children }) {
           <label>{t('Username')}<input name="username" placeholder={t('your_username')} disabled={busy} className="block w-full"
             autoComplete="username" autoCapitalize="none" required minLength={3} maxLength={32} pattern="[A-Za-z0-9_]{3,32}" /></label>
           {mode === 'signup' && <>
-            <p>{t('3–32 letters, digits or underscores. Usernames ignore capitalization.')}</p>
+            <p>{t('3-32 letters, digits or underscores. Usernames ignore capitalization.')}</p>
             {emailInput}
           </>}
           <label>{t('Password')}<input name="password" className="block w-full" type="password" required disabled={busy}

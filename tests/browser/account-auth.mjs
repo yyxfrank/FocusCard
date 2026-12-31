@@ -8,7 +8,10 @@ test('Chinese sign-in keeps the loading translation and button arrow', async t =
   const page = await openPage('/', null, { locale: 'zh-CN' });
   const login = page.locator('.auth-form button[type="submit"]');
   await page.getByRole('button', { name: '新用户？创建账号' }).click();
-  await page.getByText('3–32 个字母、数字或下划线。用户名不区分大小写。').waitFor();
+  await page.getByText('用户名须为 3-32 个字符，只能包含英文字母、数字或下划线，不区分大小写。', { exact: true }).waitFor();
+  await page.locator('.language-switch').selectOption('en');
+  await page.getByText('3-32 letters, digits or underscores. Usernames ignore capitalization.', { exact: true }).waitFor();
+  await page.locator('.language-switch').selectOption('zh-CN');
   await page.getByRole('button', { name: '已有账号？登录' }).click();
   const { promise, resolve } = Promise.withResolvers();
   try {
