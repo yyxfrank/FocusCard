@@ -9,6 +9,7 @@ import { useTranslation } from "../../locale/languageContext.js";
  */
 
 import ReactMarkdown from 'react-markdown';
+import remarkBreaks from 'remark-breaks';
 import remarkMath from 'remark-math';
 import remarkGfm from 'remark-gfm';
 import rehypeKatex from 'rehype-katex';
@@ -39,7 +40,7 @@ function CodeBlock({ className, children }) {
 
 // ── Shared Markdown config ──────────────────────────────────────────
 
-const markdownPlugins = [[remarkMath, { singleDollarTextMath: true }], remarkGfm];
+const markdownPlugins = [[remarkMath, { singleDollarTextMath: true }], remarkGfm, remarkBreaks];
 const rehypePlugins = [[rehypeKatex, { throwOnError: false }]];
 
 const markdownComponents = {
@@ -62,13 +63,7 @@ function PreviewSection({ label, content, emptyLabel }) {
       </h2>
       <div className="flex-1 overflow-y-auto px-4 py-3 text-gray-800 dark:text-gray-200 leading-relaxed prose prose-sm dark:prose-invert max-w-none">
         {content ? (
-          <ReactMarkdown
-            remarkPlugins={markdownPlugins}
-            rehypePlugins={rehypePlugins}
-            components={markdownComponents}
-          >
-            {content}
-          </ReactMarkdown>
+          <CardContent content={content} />
         ) : (
           <span className="text-gray-300 dark:text-gray-600 italic select-none">
             {emptyLabel}

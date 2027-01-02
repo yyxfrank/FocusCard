@@ -1,5 +1,6 @@
 import React from 'react';
 import ReactMarkdown from 'react-markdown';
+import remarkBreaks from 'remark-breaks';
 import remarkMath from 'remark-math';
 import rehypeKatex from 'rehype-katex';
 
@@ -11,7 +12,7 @@ type MarkdownContentProps = {
 export function MarkdownContent({ children }: MarkdownContentProps) {
   return (
     <ReactMarkdown
-      remarkPlugins={[remarkMath]}
+      remarkPlugins={[remarkMath, remarkBreaks]}
       rehypePlugins={[[rehypeKatex, { output: 'mathml', throwOnError: false }]]}
       components={{
         pre: ({ children }) => <pre style={{ backgroundColor: '#09090b', color: '#f4f4f5',

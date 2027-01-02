@@ -4,7 +4,7 @@ import { WebView } from 'react-native-webview';
 import { renderToString } from 'katex';
 import { configureMathMarkdown } from '@/utils/mathMarkdown';
 
-const parser = configureMathMarkdown(new MarkdownIt({ html: false, linkify: true }), renderToString);
+const parser = configureMathMarkdown(new MarkdownIt({ html: false, linkify: true, breaks: true }), renderToString);
 
 type MarkdownContentProps = {
   children: string;
